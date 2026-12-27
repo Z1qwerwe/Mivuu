@@ -3,7 +3,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#define RELEASE "4" // oeffentliche Version, der Tag des Releases auf GitHub ist v3. Beim naechsten Release erhoehen, dazu VERSION in home.h
+#define RELEASE "4.1" // oeffentliche Version, der Tag des Releases auf GitHub ist v3. Beim naechsten Release erhoehen, dazu VERSION in home.h
 #define UPDATE_ZIP "Mivuu-SD.zip"
 
 typedef struct { char tag[24], url[256], sha[65]; size_t size; } Update; // tag ohne das v

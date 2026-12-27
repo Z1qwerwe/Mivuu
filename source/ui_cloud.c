@@ -1,5 +1,5 @@
 // Carduu und Pulsuu. Teil von main.c (wird dort eingebunden), Daten und Server-Sprache stehen in cloud.c.
-#define CARD_FACES 10
+#define CARD_FACES 16 // mehr als cloudNet auf einmal haben will (12), sonst werfen sie sich gegenseitig raus
 #define PING_MS 300000
 static struct { C3D_Tex tex; char id[21]; bool tried, ok; u32 used, born; } cardFace[CARD_FACES];
 static struct {
@@ -18,6 +18,7 @@ static struct {
 	bool pulsuu;                   // oben statt der eigenen Karte
 	struct { char id[21]; enum { N_NONE, N_LOAD, N_EMPTY, N_TEXT, N_DRAWING, N_FAIL } state; C3D_Tex tex; bool hasTex; Note text; } note; // von der gewaehlten Karte, id "me": die eigene
 	u64 noteNext;
+	bool noteErr;                  // Hochladen hat nicht geklappt, wird wiederholt
 	u32 opened, reveal;
 } cl = { .sure = -1 };
 
@@ -122,7 +123,7 @@ static bool noteNet(u64 now)
 {
 	if (cloudOn() && cl.sent && !cfg.noteSent && now >= cl.noteNext && !penSave[0].px && !(job.state != IDLE && job.type == JOB_NOTESAVE)) {
 		const int i = cfg.cardNote ? noteFind(cfg.cardNote) : -1;
-		cl.noteNext = now + 60000;
+		cl.noteNext = now + 20000;
 		net.index = i >= 0 && notes[i].drawing ? notes[i].id : 0;
 		if (i >= 0) snprintf(net.text, sizeof net.text, "t%s", notes[i].text); else net.text[0] = 0;
 		net.game = cfg.cardNote;
@@ -143,7 +144,7 @@ static void noteDone(void)
 {
 	if (net.type == NET_MYNOTE) {
 		const char *r = (char *)net.data;
-		if (net.status != NET_TOO_BIG && !r) return; // spaeter nochmal
+		if ((cl.noteErr = net.status != NET_TOO_BIG && !r)) return; // spaeter nochmal
 		if (r && !strcmp(r, "card?")) { cl.sent = false; cl.next = 0; return; }
 		if (net.game != cfg.cardNote) return;        // inzwischen eine andere
 		if (!strcmp(cl.note.id, "me")) cl.note.state = N_NONE;
@@ -205,7 +206,7 @@ static bool cloudNet(void) // Hauptthread: braucht der Server etwas? true: Auftr
 		const int i = k ? (int)roundf(cl.y) * 4 + k - 2 : cl.sel - 1;
 		if (i < 0 || i >= cardCount) continue;
 		bool there = false;
-		for (int j = 0; j < CARD_FACES; j++) if (cardFace[j].tried && !strcmp(cardFace[j].id, cards[i].id)) there = true;
+		for (int j = 0; j < CARD_FACES; j++) if (cardFace[j].tried && !strcmp(cardFace[j].id, cards[i].id) && (cardFace[j].ok || frame - cardFace[j].born < 900)) { there = true; cardFace[j].used = frame; } // nicht geladen: nach 15 Sekunden nochmal
 		if (there) continue;
 		net.card = cards[i];
 		startNet(NET_CARDMII);
@@ -230,6 +231,7 @@ static void cloudDone(void) // laeuft in finishNet
 	if (net.type == NET_CARDMII) {
 		int t = 0;
 		for (int i = 0; i < CARD_FACES; i++) if (!cardFace[i].tried || (cardFace[t].tried && cardFace[i].used < cardFace[t].used)) t = i;
+		for (int i = 0; i < CARD_FACES; i++) if (cardFace[i].tried && !strcmp(cardFace[i].id, net.card.id)) t = i; // zweiter Versuch
 		strcpy(cardFace[t].id, net.card.id);
 		cardFace[t].tried = true;
 		cardFace[t].used = cardFace[t].born = frame;
@@ -334,7 +336,7 @@ static void cardNote(int sel) // Rueckseite mit dem Zettel aus Notuu
 	C2D_DrawRectSolid(x, y, 0, w, h, C2D_Color32(255, 247, 214, 255));
 	if (s != N_TEXT) {
 		const bool set = !sel && cfg.cardNote;
-		const char *t = s == N_FAIL ? T("Die Notiz lädt gerade nicht") : set && !cfg.noteSent ? T("Wird auf die Karte gelegt ...") : s == N_EMPTY && set ? T("Wurde entfernt, such eine andere aus") : s == N_EMPTY || (!sel && !set) ? T("Noch keine Notiz") : T("Moment ...");
+		const char *t = s == N_FAIL ? T("Die Notiz lädt gerade nicht") : set && !cfg.noteSent && (cl.noteErr || cl.err) ? T("Server nicht erreichbar") : set && !cfg.noteSent ? T("Wird auf die Karte gelegt ...") : s == N_EMPTY && set ? T("Wurde entfernt, such eine andere aus") : s == N_EMPTY || (!sel && !set) ? T("Noch keine Notiz") : T("Moment ...");
 		text(t, 0, !sel && !set ? 2 : 11, NORMAL, w - 16, 1, PAPER_INK);
 		if (!sel && !set) text(T("Such eine aus. Alle mit deiner Karte sehen sie."), 0, 22, SMALL, w - 12, 1, PAPER_INK);
 		return;
