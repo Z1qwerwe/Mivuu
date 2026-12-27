@@ -21,7 +21,7 @@
 #define TIMEOUT_MS 12000
 #define CONNECT_MS 8000
 #define HANDSHAKE_MS 40000
-#define CONS 4
+#define CONS 6
 #define MAX_BODY (3 * 1024 * 1024)
 
 volatile bool netAbort, netHeavy;
@@ -33,8 +33,7 @@ static mbedtls_ssl_config conf;
 static mbedtls_x509_crt roots;
 static mbedtls_entropy_context entropy;
 static mbedtls_ctr_drbg_context drbg;
-static struct { char host[64]; int port, sock; bool open; mbedtls_ssl_context ssl; } con[CONS]; // Verbindungen bleiben fuer die naechste Anfrage offen
-static int turn;
+static struct { char host[64]; int port, sock; bool open; u64 used; mbedtls_ssl_context ssl; } con[CONS]; // Verbindungen bleiben fuer die naechste Anfrage offen
 
 void netNote(const char *fmt, ...)
 {
@@ -154,7 +153,8 @@ static bool connectTimeout(int s, const struct sockaddr *a, socklen_t n)
 static int openCon(const char *host, int port, int *err)
 {
 	for (int c = 0; c < CONS; c++) if (con[c].open && con[c].port == port && !strcmp(con[c].host, host)) return c;
-	int c = turn = (turn + 1) % CONS;
+	int c = 0;
+	for (int i = 1; i < CONS; i++) if (con[c].open && (!con[i].open || con[i].used < con[c].used)) c = i; // freier Platz, sonst die am laengsten unbenutzte
 	drop(c);
 	char ps[8];
 	struct addrinfo hint = { .ai_family = AF_INET, .ai_socktype = SOCK_STREAM }, *ai = NULL;
@@ -338,6 +338,7 @@ uint8_t *netSend(const char *method, const char *host, int port, const char *pat
 		int c = openCon(host, port, status);
 		if (c < 0) return NULL;
 		netStage = T("Warte auf Antwort");
+		con[c].used = osGetTime();
 		u8 *b = request(c, method, host, path, auth, payload, len, status);
 		netNote("%s %.60s: %d, %u Bytes", method, path, b ? *status : NET_BAD_REPLY, (unsigned)*len);
 		if (b) return b;

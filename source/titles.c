@@ -231,6 +231,7 @@ void titlesLoad(const char *cache, void (*progress)(void))
 
 	static const struct { NS_APPID id; int glyph, small; const char *name, *dir; } dock[DOCK] = {
 		{ APPID_GAME_NOTES, sheet_sys_notes_idx, sheet_sml_notes_idx, "Notuu", "system/notes" },
+		{ APPID_NONE, sheet_sys_carduu_idx, sheet_sml_carduu_idx, "Carduu", "system/carduu" },
 		{ APPID_FRIENDS_LIST, sheet_sys_friends_idx, sheet_sml_friends_idx, "Freundesliste", "system/friends" },
 		{ APPID_NOTIFICATIONS, sheet_sys_news_idx, sheet_sml_news_idx, "Mitteilungen", "system/notifications" },
 		{ APPID_WEB, sheet_sys_web_idx, sheet_sml_web_idx, "Internetbrowser", "system/browser" },
@@ -244,7 +245,7 @@ void titlesLoad(const char *cache, void (*progress)(void))
 		it->glyph = dock[i].glyph;
 		it->small = dock[i].small;
 		strcpy(it->name, T(dock[i].name));
-		strcpy(it->publisher, i ? "System" : "Mivuu");
+		strcpy(it->publisher, i > 1 ? "System" : "Mivuu");
 		strcpy(it->dir, dock[i].dir);
 	}
 	for (int i = 0; i < PICTURES; i++) {

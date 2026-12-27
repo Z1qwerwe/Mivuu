@@ -17,7 +17,7 @@ typedef struct {
 
 extern Item *items;   // Spiele/Programme, dann DOCK System-Applets, dann PICTURES Bild-Widgets, FOLDERS Ordner, 1 Theme, 1 Spielkarte
 extern int gameCount;
-#define DOCK 5
+#define DOCK 6
 #define PICTURES 16
 #define FOLDERS 16
 

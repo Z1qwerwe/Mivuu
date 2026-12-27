@@ -840,7 +840,7 @@ static u32 steps;
 static void say(const char *s) { snprintf(toast, sizeof toast, "%s", s); toastTime = 240; }
 static float contentEnd(void) { return GRID_X + fmaxf(maxCol * grid.pitch, 284) + 1; }
 static float maxScroll(void) { return fmaxf(0, contentEnd() + 10 - 320); }
-static float dockX(int i) { return 160 + (i - 2) * 48; } // Mitte
+static float dockX(int i) { return 160 + (i - 2.5f) * 38; } // Mitte
 static bool inDock(void) { return sel >= cellCount; }
 static int focusItem(void)
 {
@@ -1389,7 +1389,7 @@ static void finishNet(void) // laeuft nach C3D_FrameBegin
 		if (mode == MODE_LIST && page.id == PAGE_SETTINGS) fillPage();
 	} else if (net.type == NET_JUXT) {
 		juxt.err = net.count ? NULL : juxtError(net.status);
-		juxt.next = osGetTime() + (net.count ? 300000 : 600000); // Pretendos Server schonen
+		juxt.next = osGetTime() + (net.count ? 300000 : net.status < 0 ? 60000 : 600000); // Pretendos Server schonen
 		if (net.count) {
 			for (int i = 0; i < JUXT_POSTS; i++) { free(juxt.face[i]); juxt.face[i] = NULL; juxt.asked[i] = false; free(juxt.pic[i]); juxt.pic[i] = NULL; juxt.picAsked[i] = false; }
 			memcpy(juxt.post, net.posts, sizeof juxt.post);
@@ -1515,7 +1515,6 @@ static void nextNet(void)
 			return;
 		}
 	if (mode != MODE_PICK) {
-		if (cloudNet()) return;
 		if (!miiReady && frame > 90 && now >= miiNext) { startNet(NET_MII); return; }
 		if (!setup && frame > 150 && now >= up.next && up.state < U_LOAD) { startNet(NET_CHECK); return; }
 		if (!setup && hasCell(CELL_JUXT, -1)) {
@@ -1537,6 +1536,7 @@ static void nextNet(void)
 				return;
 			}
 		}
+		if (cloudNet()) return;
 		if (!setup && dcLoggedIn() && dcFind(cfg.channel) >= 0 && now >= pollNext) { // im Hintergrund auf neue Nachrichten schauen
 			if (pollNext) { net.index = dcFind(cfg.channel); startNet(NET_MSGS); }
 			pollNext = now + 60000;
@@ -2321,7 +2321,7 @@ static void drawGrid(void)
 		art(gameCount + i, x, y, 30 * k, false, 1);
 		sprite(sheet_frameD_idx, x, y, k, 1);
 		if (s) ring(sheet_ringAD_idx, sheet_ringBD_idx, x, y, k);
-		if (i == 2 && newsUnread) { C2D_DrawCircleSolid(x + 15, y - 15, 0, 6, WHITE); C2D_DrawCircleSolid(x + 15, y - 15, 0, 4.5f, C2D_Color32(255, 90, 120, 255)); }
+		if (i == 3 && newsUnread || i == 1 && cardsFresh()) { C2D_DrawCircleSolid(x + 15, y - 15, 0, 6, WHITE); C2D_DrawCircleSolid(x + 15, y - 15, 0, 4.5f, C2D_Color32(255, 90, 120, 255)); }
 	}
 	text("L", 22, DOCK_Y + 13, NORMAL, 40, 1, INK);
 	text("Chat", 22, DOCK_Y + 28, SMALL, 44, 1, SOFT);
@@ -2763,12 +2763,14 @@ static void fillPage(void)
 		break;
 	case PAGE_ONLINE:
 		if (!cloudThere()) { page.message = T("Kommt bald"); break; }
-		if (cfg.online == 1) row(T("Nicht mehr mitmachen"), T("Löscht deine Karte vom Server"), 0);
-		else row(T("Mitmachen"), cfg.online ? T("Deine alte Karte wird noch gelöscht") : T("Karte teilen und andere treffen"), 0);
+		if (!cfg.online || setup) row(T("Weiter"), T("Carduu und Pulsuu starten"), 0);
 		snprintf(a, sizeof a, T("Name: %s"), cardName());
 		row(a, T("Antippen zum Ändern"), 1);
 		row(cfg.hideCountry ? T("Land: nicht zeigen") : T("Land: zeigen"), countryName(consoleCountry), 2);
+		if (!cfg.online || setup) break;
 		row(T("Karten ansehen"), "Carduu", 3);
+		if (cfg.online == 1) row(T("Meine Daten löschen"), T("Vom Server, danach ist beides aus"), 4);
+		else row(T("Wieder einschalten"), cfg.online == 2 ? T("Deine alte Karte wird noch gelöscht") : "Carduu, Pulsuu", 0);
 		break;
 	case PAGE_AWARDS:
 		for (int i = 0; i < awards.count; i++) {
@@ -2937,6 +2939,7 @@ static void pageBack(void)
 	audioTick(false);
 	if (page.id == PAGE_PAIR) { pairStop = true; openPageArg(PAGE_KEYS, page.arg); return; }
 	if (page.id == PAGE_LOGIN) pairStop = true;
+	if (setup && page.id == PAGE_ONLINE) { setupShow(2); return; }
 	if (setup) { if (setup > 1) setupShow(setup - 1); return; }
 	if (page.id == PAGE_THEMES || page.id == PAGE_KEYS || page.id == PAGE_CHANNELS || page.id == PAGE_LOGIN || page.id == PAGE_HOME) { openPage(PAGE_SETTINGS); return; }
 	if (page.id == PAGE_YEAR) { openPage(PAGE_QUICK); return; }
@@ -3059,8 +3062,14 @@ static void pageKey(char key)
 		break;
 	case PAGE_ONLINE:
 		if (key != 'A' || !r) break;
-		if (arg == 0 && cfg.online == 1) { cfg.online = 2; cl.next = 0; say(T("Deine Karte wird gelöscht ...")); }
-		else if (arg == 0) { cfg.online = 1; cl.sent = false; cl.next = 0; say(T("Du bist dabei!")); }
+		if (arg == 4) { cfg.online = 2; cl.next = 0; say(T("Deine Karte wird gelöscht ...")); }
+		else if (arg == 0) {
+			const bool first = !cfg.online || setup;
+			cfg.online = 1;
+			cl.sent = false;
+			cl.next = 0;
+			if (first) { saveSettings(); if (setup) setupShow(3); else { mode = MODE_GRID; hoverTime = 0; } break; }
+		}
 		else if (arg == 1) {
 			char t[44];
 			snprintf(t, sizeof t, "%s", cardName());
@@ -3157,7 +3166,7 @@ static void pageKey(char key)
 	case PAGE_PAIR: pageBack(); break;
 	case PAGE_AWARDS: break;
 	case PAGE_LANG: if (key == 'A') { setLang(arg); setupShow(2); } break;
-	case PAGE_HELLO: if (key == 'A') setupShow(3); break;
+	case PAGE_HELLO: if (key == 'A') { if (cloudThere()) openPage(PAGE_ONLINE); else setupShow(3); } break;
 	case PAGE_LOOK:
 		if (key != 'A') break;
 		if (cfg.dark != arg) { cfg.dark = arg; lookNext = 0; }
@@ -3537,6 +3546,7 @@ static void activate(void)
 	else if (items[i].kind == ITEM_TITLE) { launchItem = i; launchTime = 0; saveLast(i); }
 	else if (items[i].kind == ITEM_FOLDER) openFolder(i);
 	else if (items[i].kind == ITEM_CARD) say(T("Steck erst eine Spielkarte ein"));
+	else if (items[i].applet == APPID_NONE) openCards();
 	else if (items[i].applet == APPID_GAME_NOTES) openNotes("", 0);
 	else if (items[i].applet == APPID_FRIENDS_LIST) openPage(PAGE_FRIENDS);
 	else if (items[i].applet == APPID_NOTIFICATIONS) openPage(PAGE_NEWS);
@@ -3661,7 +3671,7 @@ static void gridKeys(u32 rep, u32 down)
 		if (down & KEY_DOWN) {
 			to = neighbor(sel, 0, 1);
 			if (to < 0) {
-				int d = (cellX(&cells[sel]) + cellW(&cells[sel]) / 2 - scrollTarget - 40) / 48;
+				int d = (cellX(&cells[sel]) + cellW(&cells[sel]) / 2 - scrollTarget - dockX(0) + 19) / 38;
 				to = cellCount + (d < 0 ? 0 : d >= DOCK ? DOCK - 1 : d);
 			}
 		}
@@ -3775,7 +3785,7 @@ static void gridTouch(u32 down, u32 held, u32 up)
 	if (y < 32) { if (x >= 96) openMenu(); else if (view) leaveFolder(); else openWidgetMenu(); return; }
 	if (y >= DOCK_Y && x < 42) { openDiscord(); return; }
 	if (y >= DOCK_Y && x > 278) { openPage(PAGE_FRIENDS); return; }
-	if (y >= DOCK_Y) { for (int i = 0; i < DOCK; i++) if (fabsf(x - dockX(i)) < 24) hit = cellCount + i; }
+	if (y >= DOCK_Y) { for (int i = 0; i < DOCK; i++) if (fabsf(x - dockX(i)) < 19) hit = cellCount + i; }
 	else if ((hit = cellAt(x + scroll, y)) >= 0 && cells[hit].kind == CELL_MUSIC && cfg.rows != 3) {
 		const float z = cellZoom(&cells[hit]), px = (x + scroll - cellX(&cells[hit])) / z;
 		if (px >= 60 && px <= 93 && y > cellY(&cells[hit]) + 38 * z) { // Knopf direkt bedienen
@@ -4037,6 +4047,7 @@ int main(int argc, char **argv)
 	homeStep(5);
 	netNote("Start: %llu ms", osGetTime() - began);
 	if (firstStart) setupShow(1);
+	else if (cloudThere() && !cfg.online) openPage(PAGE_ONLINE); // nach dem Update einmal zeigen, vorher wird nichts gesendet
 	else if (homeOutdated(self)) say(T("Update kommt beim nächsten Spielstart"));
 	else if (!toastTime) tellServer();
 	while (aptMainLoop()) {

@@ -87,14 +87,16 @@ Your notes, first icon in the dock. "Write" for text, "Draw" for pictures with t
 - While drawing: X eraser, Y undo, START clear, B saves and closes.
 
 CARDUU AND PULSUU
-Off until you join: Settings > "Carduu and Pulsuu", or tap one of the widgets (X > "New folder / widget").
+Second icon in the dock, also as widgets (X > "New folder / widget"). Mivuu shows once at the start what is shared,
+nothing is sent before that page. You choose the name and whether your country is shown, also later in the settings.
 - Carduu: your player card with Mii, name, country, playtime, achievements and your 3 most played games. While you are
   online you meet up to three other players a day and collect their cards. More hours give the card a different color.
 - In the album: A flips a card, Y reports and removes it, X only removes it. New cards show a question mark at first.
 - Pulsuu: how many players are online and what is being played on real 3DS consoles right now, as numbers without names.
-- Pick a name that is not your real one. You can hide your country.
+- X on your own card shows Pulsuu. Pick a name that is not your real one.
 - The server stores your card, the game you last started from Mivuu, when you were last there and whose cards you got.
-  "Leave" deletes all of it, and so do 60 days without a visit.
+  Settings > "Carduu and Pulsuu" > "Delete my data" removes all of it and turns both off. 60 days without a visit
+  also delete it.
 
 GAME CARD
 The blue-violet tile shaped like a game card is the card slot. Insert a card and the game appears there. Take it out and

@@ -122,13 +122,17 @@ def web(c):
 def talk(c):
     rr(c,22,27,56,37,15); c.fill(); c.move_to(36,60); c.line_to(34,77); c.line_to(53,61); c.close_path(); c.fill(); clear(c)
     for x in (37,50,63): c.arc(x,45.5,4.2,0,7); c.fill()
+def cards(c):
+    c.save(); c.translate(40,50); c.rotate(-.3); rr(c,-17,-25,34,50,7); c.fill(); c.restore()
+    c.save(); c.translate(59,52); c.rotate(.16); clear(c); rr(c,-22,-30,44,60,10); c.fill(); c.set_operator(cairo.OPERATOR_OVER); rr(c,-18,-26,36,52,7); c.fill(); clear(c)
+    c.arc(0,-8,7,0,7); c.fill(); c.arc(0,14,11.5,math.pi,0); c.close_path(); c.fill(); c.restore()
 def symbol(size,fn,st):                      # weisses Symbol als Maske, darunter der Verlauf
     k=size/100
     m=layer(size,size,lambda c:(c.scale(k,k),c.set_line_cap(cairo.LINE_CAP_ROUND),c.set_source_rgb(1,1,1),fn(c))).getchannel("A")
     g=layer(size,size,lambda c:(c.rectangle(0,0,size,size),c.set_source(grad(size*.2,size*.2,size*.8,size*.8,*st)),c.fill())); g.putalpha(m)
     bg=layer(size,size,lambda c:(c.rectangle(0,0,size,size),c.set_source(grad(0,0,size,size,(0,(252,252,255)),(1,(229,227,243)))),c.fill()))
     return over(bg,g)
-for n,a,b,fn in (("notes",(255,186,92),(255,112,120),notes),("friends",(255,132,160),(196,96,240),friends),("news",(70,206,255),(92,120,255),bell),("web",(104,140,255),(170,96,250),web),("miiverse",(80,220,170),(60,170,240),talk)):
+for n,a,b,fn in (("notes",(255,186,92),(255,112,120),notes),("friends",(255,132,160),(196,96,240),friends),("news",(70,206,255),(92,120,255),bell),("web",(104,140,255),(170,96,250),web),("miiverse",(80,220,170),(60,170,240),talk),("carduu",(255,170,80),(236,84,190),cards)):
     save(symbol(96,fn,((0,a),(1,b))),"sys_"+n); save(symbol(30,fn,((0,a),(1,b))),"sml_"+n)
 # ---------------------------------------------------------------- Musik-Widget und Kleinteile
 def disc(c):

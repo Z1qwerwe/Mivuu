@@ -104,11 +104,11 @@ const forget = (db, pid) => db.batch([db.prepare('DELETE FROM players WHERE pid 
 
 const PAGE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Mivuu online</title>
 <style>body{font:17px/1.6 system-ui;max-width:38rem;margin:3rem auto;padding:0 1rem;color:#2c2b36;background:#f6f5fb}@media(prefers-color-scheme:dark){body{color:#ecebf5;background:#17161f}}</style>
-<h1>Mivuu online</h1><p>This server runs Carduu and Pulsuu for the Mivuu launcher. Taking part is optional and off by default.</p>
-<h2>What is stored</h2><p>The card you agreed to share: name, Mii look, country (you can leave it out), three most played games, total playtime and achievements.
+<h1>Mivuu online</h1><p>This server runs Carduu and Pulsuu for the Mivuu launcher. Mivuu shows once what is shared before anything is sent, and you can turn both off in the settings.</p>
+<h2>What is stored</h2><p>Your player card: name, Mii look, country (you can leave it out), three most played games, total playtime and achievements.
 Also the game you started from Mivuu, when you were last here, and whose cards you have met. The 3DS identifies itself with a random key; the server only keeps a hash of it.</p>
 <h2>Who sees it</h2><p>Other Mivuu players who meet you get your card. Pulsuu only shows totals.</p>
-<h2>Deleting it</h2><p>In Mivuu: Settings &gt; Carduu and Pulsuu &gt; Leave. Everything is also deleted after ${KEEP_DAYS} days without a visit.</p>`;
+<h2>Deleting it</h2><p>In Mivuu: Settings &gt; Carduu and Pulsuu &gt; Delete my data. Everything is also deleted after ${KEEP_DAYS} days without a visit.</p>`;
 
 export default {
 	async fetch(req, env) {

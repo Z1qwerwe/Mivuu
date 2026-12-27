@@ -14,7 +14,7 @@ static struct {
 	const char *err;
 	int sel, sure, sureKey;
 	float y, flip, sheen;
-	bool back;
+	bool back, pulsuu;             // pulsuu: oben statt der eigenen Karte
 	u32 opened, reveal;
 } cl = { .sure = -1 };
 
@@ -97,7 +97,7 @@ static void cloudDone(void) // laeuft in finishNet
 	}
 	if (net.type == NET_SAY) {
 		if (net.ok && !strcmp(net.text, "delete") && cfg.online == 2) {
-			cfg.online = 0;
+			cfg.online = 3; // aus, bis man es selbst wieder einschaltet
 			cl.sent = cl.known = false;
 			saveSettings();
 			say(T("Deine Karte ist gelöscht"));
@@ -161,6 +161,7 @@ static void faceOf(int i, float x, float y, float size) // -1: das eigene Mii
 	}
 }
 
+static bool cardsFresh(void) { for (int i = 0; i < cardCount; i++) if (cards[i].fresh) return true; return false; }
 static const Card *cardAt(int sel) { return sel ? &cards[sel - 1] : &cl.me; }
 static int installed(u64 id) { for (int i = 0; i < gameCount; i++) if (items[i].id == id) return i; return -1; }
 
@@ -254,6 +255,7 @@ static void bigCard(int sel, float cx, float cy, bool first)
 	}
 }
 
+static void drawPulseTop(void);
 static void drawCardsTop(bool first)
 {
 	if (first) {
@@ -262,6 +264,7 @@ static void drawCardsTop(bool first)
 		if (cl.reveal && frame - cl.reveal == 40 && cl.sel) { cards[cl.sel - 1].fresh = false; cardsSave(); }
 		if (cl.reveal && frame - cl.reveal > 90) cl.reveal = 0;
 	}
+	if (cl.pulsuu) { drawPulseTop(); return; }
 	bigCard(cl.sel, 200, 112, first);
 	if (cl.sel) {
 		char day[60], line[90];
@@ -301,12 +304,12 @@ static void drawCards(void)
 	}
 	if (!cardCount) {
 		text(T("Noch keine Karten."), 160, 128, NORMAL, 280, 1, SOFT);
-		text(cloudOn() ? T("Neue kommen von selbst, bis zu drei am Tag.") : T("Mach mit, dann triffst du andere."), 160, 148, SMALL, 290, 1, SOFT);
+		text(cloudOn() ? T("Neue kommen von selbst, bis zu drei am Tag.") : T("Ausgeschaltet"), 160, 148, SMALL, 290, 1, SOFT);
 	}
 	clipOff();
 	if (rows > 2) C2D_DrawRectSolid(311, 42 + (140 - 280.0f / rows) * cl.y / (rows - 2), 0, 3, 280.0f / rows, C2D_Color32(160, 150, 220, 200));
 	footer('A', T("Umdrehen"), 16);
-	if (!cl.sel) footer('Y', T("Einstellen"), 114);
+	if (!cl.sel) { footer('Y', T("Einstellen"), 114); footer('X', cl.pulsuu ? T("Karte") : "Pulsuu", 236); }
 	else {
 		footer('Y', cl.sure == cl.sel && cl.sureKey == 'Y' ? T("Wirklich?") : T("Melden"), 114);
 		footer('X', cl.sure == cl.sel && cl.sureKey == 'X' ? T("Wirklich?") : T("Entfernen"), 236);
@@ -320,7 +323,7 @@ static void openCards(void)
 	cl.sel = 0;
 	for (int i = cardCount; i > 0; i--) if (cards[i - 1].fresh) cl.sel = i; // zuerst die neueste, die man noch nicht kennt
 	cl.y = cl.flip = 0;
-	cl.back = false;
+	cl.back = cl.pulsuu = false;
 	cl.sure = -1;
 	cl.reveal = 0;
 	cl.opened = frame;
@@ -352,12 +355,12 @@ static void cardsInput(u32 rep, u32 down, u32 up)
 			if (t.px >= 18 && t.px < 302 && i < all) { if (i == cl.sel) go = true; else to = i; }
 		}
 	}
-	if (to != cl.sel && to >= 0 && to < all && !(cl.reveal && frame - cl.reveal < 42)) { cl.sel = to; cl.sure = -1; cl.back = false; cl.reveal = 0; cl.opened = frame - 8; audioTick(false); }
+	if (to != cl.sel && to >= 0 && to < all && !(cl.reveal && frame - cl.reveal < 42)) { cl.sel = to; cl.sure = -1; cl.back = cl.pulsuu = false; cl.reveal = 0; cl.opened = frame - 8; audioTick(false); }
 	if (down & KEY_B) { mode = MODE_GRID; hoverTime = 0; audioTick(false); return; }
-	if (go && !cl.reveal) { cl.back = !cl.back; audioTick(true); return; }
+	if (go && !cl.reveal) { cl.pulsuu = false; cl.back = !cl.back; audioTick(true); return; }
 	const char key = down & KEY_Y ? 'Y' : down & KEY_X ? 'X' : 0;
 	if (!key || cl.reveal) return;
-	if (!cl.sel) { if (key == 'Y') { audioTick(true); openPage(PAGE_ONLINE); } return; }
+	if (!cl.sel) { if (key == 'Y') { audioTick(true); openPage(PAGE_ONLINE); } else { cl.pulsuu = !cl.pulsuu; cl.opened = frame - 8; audioTick(true); } return; }
 	if (cl.sure != cl.sel || cl.sureKey != key) { cl.sure = cl.sel; cl.sureKey = key; audioTick(false); return; }
 	if (key == 'Y') { snprintf(cl.report, sizeof cl.report, "%s", cards[cl.sel - 1].id); say(T("Gemeldet und entfernt")); }
 	cardRemove(cl.sel - 1);
@@ -391,7 +394,7 @@ static void drawPulseTop(void)
 	for (int i = 0; i < cl.pulse.count && shown < 4; i++) {
 		const char *name = pulseTitle(i);
 		if (!name[0]) continue;
-		const float y = 126 + shown * 19, w = 226.0f * cl.pulse.game[i].players / cl.pulse.game[0].players * ease((hoverTime - shown * 4) / 24.0f);
+		const float y = 126 + shown * 19, w = 226.0f * cl.pulse.game[i].players / cl.pulse.game[0].players * ease(((mode == MODE_CARDS ? (int)(frame - cl.opened) : hoverTime) - shown * 4) / 24.0f);
 		const int at = installed(cl.pulse.game[i].id);
 		C2D_DrawRectSolid(60, y - 8, 0, w, 16, C2D_Color32(150, 130, 255, lookDark ? 90 : 60));
 		if (at >= 0) art(at, 48, y, 16, false, 1); else tinted(extra_dot_idx, 48, y, 1.5f, 1.5f, 0, C2D_Color32(255, 110, 150, 255));
@@ -410,7 +413,7 @@ static void pulseCell(float x, float cx, float cy, float z, bool compact)
 	char line[80];
 	if (!cloudOn() || !cl.known) {
 		text("Pulsuu", cx, compact ? cy : cy - 8 * z, NORMAL, compact ? 80 : 118 * z, 1, INK);
-		if (!compact) text(!cloudThere() ? T("Kommt bald") : !cloudOn() ? T("Tippen zum Mitmachen") : cl.err ? cl.err : T("Verbinde ..."), cx, cy + 10 * z, SMALL, 120 * z, 1, SOFT);
+		if (!compact) text(!cloudThere() ? T("Kommt bald") : !cloudOn() ? T("Ausgeschaltet") : cl.err ? cl.err : T("Verbinde ..."), cx, cy + 10 * z, SMALL, 120 * z, 1, SOFT);
 		return;
 	}
 	snprintf(line, sizeof line, "%d", cl.pulse.online);

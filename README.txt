@@ -87,14 +87,16 @@ Deine Notizen, ganz links unten im Dock. "Schreiben" für Text, "Zeichnen" für 
 - Beim Zeichnen: X Radierer, Y rückgängig, START alles weg, B speichert und schließt.
 
 CARDUU UND PULSUU
-Aus, bis du mitmachst: Einstellungen > "Carduu und Pulsuu" oder eins der Widgets antippen (X > "Neuer Ordner / Widget").
+Zweites Symbol im Dock, auch als Widgets (X > "Neuer Ordner / Widget"). Mivuu zeigt am Anfang einmal, was geteilt wird,
+vorher wird nichts gesendet. Name und ob dein Land zu sehen ist, stellst du dort oder später in den Einstellungen ein.
 - Carduu: deine Spielerkarte mit Mii, Name, Land, Spielzeit, Erfolgen und deinen 3 meistgespielten Spielen. Bist du
   online, triffst du bis zu drei andere am Tag und sammelst ihre Karten. Je mehr Stunden, desto andere Farben.
 - Im Album: A dreht eine Karte um, Y meldet und entfernt sie, X entfernt sie nur. Neue Karten sind erst verdeckt.
 - Pulsuu: wie viele gerade online sind und was auf echten 3DS gespielt wird, als Zahlen ohne Namen.
-- Nimm nicht deinen echten Namen. Das Land kannst du verstecken.
+- X auf deiner eigenen Karte zeigt Pulsuu. Nimm nicht deinen echten Namen.
 - Auf dem Server liegen deine Karte, das zuletzt in Mivuu gestartete Spiel, wann du zuletzt da warst und wessen
-  Karten du hast. "Nicht mehr mitmachen" löscht alles, genauso 60 Tage ohne Besuch.
+  Karten du hast. Einstellungen > "Carduu und Pulsuu" > "Meine Daten löschen" entfernt alles und
+  schaltet beides aus. Nach 60 Tagen ohne Besuch wird auch alles gelöscht.
 
 SPIELKARTE
 Die blau-violette Kachel in Form einer Spielkarte ist der Steckplatz. Karte rein: das Spiel erscheint dort. Karte

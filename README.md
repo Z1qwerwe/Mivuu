@@ -12,8 +12,8 @@ Made by Z1qwer.
 - Tiles you can move, folders, and widgets for clock, music and Juxt posts (drawings included)
 - Music player for your own albums, keeps playing with the lid closed when headphones are plugged in
 - Notuu: write and draw notes and pin them to the HOME screen
-- Carduu: collect player cards from around the world (optional)
-- Pulsuu: see what the 3DS world is playing (optional)
+- Carduu: collect player cards from around the world
+- Pulsuu: see what the 3DS world is playing
 - Covers, backgrounds and logos from SteamGridDB, also animated
 - Autostart, and the HOME Button leads from a game back to Mivuu (by restarting, **unsaved progress is lost**)
 - Friend list that shows whether you are on Nintendo or Pretendo servers
@@ -33,7 +33,7 @@ Full guide: [English](README-English.txt) · [Deutsch](README.txt)
 
 ## Server
 
-Carduu and Pulsuu talk to a small Cloudflare Worker, the code is in [`server`](server). Joining is optional and can be undone in Mivuu, which deletes everything stored about you.
+Carduu and Pulsuu talk to a small Cloudflare Worker, the code is in [`server`](server). Mivuu shows what is shared before anything is sent. "Delete my data" in the settings removes everything stored about you and turns both off.
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Z1qwerwe/Mivuu/tree/main/server)
 

@@ -62,6 +62,6 @@ assert.equal((await db.prepare("SELECT COUNT(*) n FROM players WHERE name = 'Ana
 await db.prepare("UPDATE players SET seen = 5 WHERE name = 'P5'").run();
 await (await mf.getWorker()).scheduled({ cron: '17 4 * * *' });
 assert.equal((await db.prepare("SELECT COUNT(*) n FROM players WHERE name = 'P5'").first()).n, 0);
-assert.ok((await (await mf.dispatchFetch('http://x/')).text()).includes('Leave'));
+assert.ok((await (await mf.dispatchFetch('http://x/')).text()).includes('Delete my data'));
 console.log('ok');
 await mf.dispose();

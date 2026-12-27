@@ -1,6 +1,8 @@
 #include "juxt.h"
 #include "lang.h"
 #include "net.h"
+#include <3ds.h>
+#include <malloc.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -98,6 +100,7 @@ int juxtLoad(JuxtPost *out, unsigned seed, int *status)
 	int n = 0;
 	srand(seed);
 	if (!count) {
+		netNote("Juxt: %u KB Speicher frei", (unsigned)(envGetHeapSize() - mallinfo().arena + mallinfo().fordblks) / 1024);
 		char *b = page("/titles/all", status);
 		if (!b) return 0;
 		for (const char *p = b; count < COMMUNITIES && (p = strstr(p, "class=\"community-list-wrapper\" href=\"/titles/")); p++)
