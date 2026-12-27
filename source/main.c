@@ -291,9 +291,9 @@ static volatile int albumsFound;
 #define UPDATE_DIR ROOT "/update"
 static struct { Update found; enum { U_IDLE, U_CHECK, U_NONE, U_NEW, U_LOAD, U_DONE } state; bool tell, want; volatile int percent, step; UpdateError error; int status; u64 next; } up; // found.tag leer: nichts Neues bekannt
 
-// Server fuer Carduu und Pulsuu, leer: noch keiner. Zum Testen geht auch eine Adresse in cloud.txt.
+// Server fuer Carduu und Pulsuu, eine andere Adresse geht mit cloud.txt.
 #ifndef CLOUD_HOST
-#define CLOUD_HOST ""
+#define CLOUD_HOST "mivuu-cloud.mivuusupport.workers.dev"
 #endif
 #ifndef CLOUD_PORT
 #define CLOUD_PORT 443
