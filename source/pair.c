@@ -93,6 +93,24 @@ static const char pageEn[] =
 static const char doneEn[] = "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><body style='font:20px system-ui;text-align:center;padding:60px;color:#4a4a56'><h2>Done!</h2>Look at your 3DS.";
 static const char wrongEn[] = "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><body style='font:20px system-ui;text-align:center;padding:60px;color:#4a4a56'><h2>Wrong PIN</h2><a href=/>Try again</a>";
 
+static const char pageFr[] =
+	"<!doctype html><html lang=fr><meta charset=utf-8><meta name=viewport content='width=device-width'><title>Mivuu</title>"
+	"<style>body{font:17px system-ui;background:#f1f1f8;color:#4a4a56;margin:0;padding:24px}main{max-width:460px;margin:auto;background:#fff;border-radius:24px;padding:28px;box-shadow:0 8px 30px #7876a533}"
+	"label{display:block;margin:18px 0 6px;font-weight:700}input{width:100%;box-sizing:border-box;font:inherit;padding:12px;border:2px solid #dddcea;border-radius:12px}small{color:#77768c}"
+	"button{margin-top:22px;width:100%;padding:14px;border:0;border-radius:14px;font:inherit;font-weight:700;background:linear-gradient(90deg,#8fd9ff,#c3b2ff,#ffb3dc)}</style>"
+	"<main><h2>Connecter Mivuu</h2><form method=post action=/ autocomplete=off>"
+	"<label for=p>PIN affich&eacute; par la 3DS</label><input id=p name=pin inputmode=numeric required maxlength=4>"
+	"<label for=s>Cl&eacute; API SteamGridDB</label><input id=s name=sgdb type=password><small>steamgriddb.com &rarr; Preferences &rarr; API</small>"
+	"<h3>Discord</h3><small>Cr&eacute;e une fois ta propre application, les &eacute;tapes sont dans le README. Ne saisis jamais ici ton mot de passe ni le token de ton compte.</small>"
+	"<label for=a>Client ID</label><input id=a name=app inputmode=numeric>"
+	"<label for=c>Client secret</label><input id=c name=secret type=password>"
+	"<label for=b>Token du bot de l&#39;application</label><input id=b name=bot type=password>"
+	"<h3>Ajouter un salon Discord</h3><label for=k>Lien du salon</label><input id=k name=channel placeholder='Clic droit sur le salon, Copier le lien'>"
+	"<label for=n>Nom</label><input id=n name=name maxlength=30 placeholder='par exemple jeux'>"
+	"<button>Envoyer &agrave; la 3DS</button></form><p><small>Ce que tu laisses vide reste inchang&eacute;.</small></main>";
+static const char doneFr[] = "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><body style='font:20px system-ui;text-align:center;padding:60px;color:#4a4a56'><h2>Termin&eacute; !</h2>Regarde ta 3DS.";
+static const char wrongFr[] = "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><body style='font:20px system-ui;text-align:center;padding:60px;color:#4a4a56'><h2>PIN incorrect</h2><a href=/>R&eacute;essayer</a>";
+
 static bool ready(int s, int events, int ms, volatile bool *stop)
 {
 	struct pollfd p = { s, events, 0 };
@@ -149,8 +167,8 @@ bool pairRun(const char *pin, volatile bool *stop)
 		if (body && !strncmp(req, "POST ", 5) && n >= need) {
 			got = pairParse(body + 4, pin);
 			if (!got) wrongPins++;
-			reply(c, got ? english ? doneEn : done : english ? wrongEn : wrong, stop);
-		} else if (body) reply(c, english ? pageEn : page, stop);
+			reply(c, got ? byLang(done, doneEn, doneFr) : byLang(wrong, wrongEn, wrongFr), stop);
+		} else if (body) reply(c, byLang(page, pageEn, pageFr), stop);
 		svcSleepThread(100000000LL); // Rest noch rausschicken
 		close(c);
 	}

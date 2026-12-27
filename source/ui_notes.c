@@ -427,7 +427,7 @@ static void drawNotesTop(void)
 		for (int i = 0; i < show; i++) text(i == 7 && l->n > 8 ? "..." : l->s[i], 50, 53 + i * 17 + y0, NORMAL, 302, 0, PAPER_INK);
 	}
 	const char *g = gameName(n->dir);
-	strftime(day, sizeof day, english ? "%b %d, %H:%M" : "%d.%m., %H:%M", localtime(&n->when));
+	strftime(day, sizeof day, byLang("%d.%m., %H:%M", "%b %d, %H:%M", "%d/%m, %H:%M"), localtime(&n->when));
 	snprintf(line, sizeof line, "%s%s%s", g ? g : "", g ? "  ·  " : "", day);
 	text(line, 20, 212, SMALL, 235, 0, SOFT);
 }

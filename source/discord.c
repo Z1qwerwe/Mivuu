@@ -294,7 +294,7 @@ int dcMessages(int channel, DcMsg *out, int *status)
 	qsort(out, n, sizeof *out, newestFirst);
 	for (int i = 0; i < n; i++) {
 		tidy(out[i].text);
-		if (!out[i].text[0]) strcpy(out[i].text, T("(Bild oder Datei)"));
+		if (!out[i].text[0]) snprintf(out[i].text, sizeof out[i].text, "%s", T("(Bild oder Datei)"));
 	}
 	return n;
 }

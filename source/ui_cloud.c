@@ -14,7 +14,7 @@ static struct {
 	const char *err;
 	int sel, sure, sureKey;
 	float y, flip, sheen;
-	bool back;
+	bool back, pulsing;            // pulsing: Pulsuu statt der eigenen Karte zeigen
 	u32 opened, reveal;
 } cl = { .sure = -1 };
 
@@ -49,6 +49,11 @@ static bool cloudNet(void) // Hauptthread: braucht der Server etwas? true: Auftr
 {
 	const u64 now = osGetTime();
 	if (!cloudThere() || setup) return false;
+	if (!cfg.asked && mode == MODE_GRID && frame > 90) { // einmal zeigen, was geteilt wuerde. Gesendet wird erst nach "Mitmachen"
+		cfg.asked = 1;
+		saveSettings();
+		if (!cfg.online) { openPage(PAGE_ONLINE); return false; }
+	}
 	if (cfg.online == 2 && now >= cl.next) { cl.next = now + 60000; strcpy(net.id, ""); strcpy(net.text, "delete"); startNet(NET_SAY); return true; }
 	if (cl.report[0]) { strcpy(net.text, "report"); snprintf(net.id, sizeof net.id, "%s", cl.report); cl.report[0] = 0; startNet(NET_SAY); return true; }
 	if (cloudOn() && frame > 200 && now >= cl.next && (playKnown || frame > 900)) {
@@ -254,6 +259,7 @@ static void bigCard(int sel, float cx, float cy, bool first)
 	}
 }
 
+static void drawPulseTop(void);
 static void drawCardsTop(bool first)
 {
 	if (first) {
@@ -262,10 +268,11 @@ static void drawCardsTop(bool first)
 		if (cl.reveal && frame - cl.reveal == 40 && cl.sel) { cards[cl.sel - 1].fresh = false; cardsSave(); }
 		if (cl.reveal && frame - cl.reveal > 90) cl.reveal = 0;
 	}
+	if (cl.pulsing && !cl.sel) { drawPulseTop(); return; }
 	bigCard(cl.sel, 200, 112, first);
 	if (cl.sel) {
 		char day[60], line[90];
-		strftime(day, sizeof day, english ? "%b %d, %Y" : "%d.%m.%Y", localtime(&cards[cl.sel - 1].when));
+		strftime(day, sizeof day, byLang("%d.%m.%Y", "%b %d, %Y", "%d/%m/%Y"), localtime(&cards[cl.sel - 1].when));
 		snprintf(line, sizeof line, T("Getroffen am %s"), day);
 		text(line, 20, 212, SMALL, 235, 0, SOFT);
 	} else if (cl.err) text(cl.err, 20, 212, SMALL, 235, 0, SOFT);
@@ -306,7 +313,7 @@ static void drawCards(void)
 	clipOff();
 	if (rows > 2) C2D_DrawRectSolid(311, 42 + (140 - 280.0f / rows) * cl.y / (rows - 2), 0, 3, 280.0f / rows, C2D_Color32(160, 150, 220, 200));
 	footer('A', T("Umdrehen"), 16);
-	if (!cl.sel) footer('Y', T("Einstellen"), 114);
+	if (!cl.sel) { footer('Y', T("Einstellen"), 114); footer('X', cl.pulsing ? T("Karte") : "Pulsuu", 236); }
 	else {
 		footer('Y', cl.sure == cl.sel && cl.sureKey == 'Y' ? T("Wirklich?") : T("Melden"), 114);
 		footer('X', cl.sure == cl.sel && cl.sureKey == 'X' ? T("Wirklich?") : T("Entfernen"), 236);
@@ -320,7 +327,7 @@ static void openCards(void)
 	cl.sel = 0;
 	for (int i = cardCount; i > 0; i--) if (cards[i - 1].fresh) cl.sel = i; // zuerst die neueste, die man noch nicht kennt
 	cl.y = cl.flip = 0;
-	cl.back = false;
+	cl.back = cl.pulsing = false;
 	cl.sure = -1;
 	cl.reveal = 0;
 	cl.opened = frame;
@@ -357,7 +364,7 @@ static void cardsInput(u32 rep, u32 down, u32 up)
 	if (go && !cl.reveal) { cl.back = !cl.back; audioTick(true); return; }
 	const char key = down & KEY_Y ? 'Y' : down & KEY_X ? 'X' : 0;
 	if (!key || cl.reveal) return;
-	if (!cl.sel) { if (key == 'Y') { audioTick(true); openPage(PAGE_ONLINE); } return; }
+	if (!cl.sel) { if (key == 'Y') { audioTick(true); openPage(PAGE_ONLINE); } else { cl.pulsing = !cl.pulsing; hoverTime = 0; audioTick(true); } return; }
 	if (cl.sure != cl.sel || cl.sureKey != key) { cl.sure = cl.sel; cl.sureKey = key; audioTick(false); return; }
 	if (key == 'Y') { snprintf(cl.report, sizeof cl.report, "%s", cards[cl.sel - 1].id); say(T("Gemeldet und entfernt")); }
 	cardRemove(cl.sel - 1);

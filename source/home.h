@@ -3,7 +3,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#define VERSION 38 // interne Nummer, muss mit jedem Update steigen. Oeffentlich ist das Version 3
+#define VERSION 43 // interne Nummer, muss mit jedem Update steigen. Oeffentlich ist das Version 3
 
 bool iniGet(const char *ini, const char *key, char *out, size_t cap);
 bool iniSet(char *ini, size_t cap, const char *key, const char *value); // false: Schluessel fehlt oder kein Platz

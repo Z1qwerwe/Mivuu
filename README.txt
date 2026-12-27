@@ -23,7 +23,7 @@ der ganze 3DS). Cover, Ordner und Einstellungen bleiben. Ohne deine Zustimmung w
 Welche Version du hast, steht ganz unten in den Einstellungen. Klappt es nicht, geht der Weg von Hand weiter.
 
 SPRACHE
-Deutsch oder Englisch: ganz am Anfang der Einrichtung oder später unter X > Einstellungen > "Sprache". Spielnamen kommen
+Deutsch, Englisch oder Französisch: ganz am Anfang der Einrichtung oder später unter X > Einstellungen > "Sprache". Spielnamen kommen
 weiter in der Sprache, die in den Systemeinstellungen vom 3DS steht.
 
 NINTENDO ODER PRETENDO
@@ -86,8 +86,24 @@ Deine Notizen, ganz links unten im Dock. "Schreiben" für Text, "Zeichnen" für 
 - X auf einem Spiel > "Notizen dazu" zeigt nur die Notizen zu diesem Spiel.
 - Beim Zeichnen: X Radierer, Y rückgängig, START alles weg, B speichert und schließt.
 
+TEXTE VON MIVUU ÄNDERN (am PC)
+3ds/Mivuu/mivuu_textes.py ist ein kleiner Editor (Python 3.8 oder neuer, Oberfläche auf Französisch) für alle deutschen,
+englischen und französischen Texte. Er schreibt 3ds/Mivuu/lang.txt, Mivuu liest das beim Start. Datei löschen: alles wie vorher.
+
+TEXTUU, DER TEXTEDITOR
+Anfangs ausgeschaltet. Einschalten: "+ Neu" oben links > "Textuu". Mit der Kachel steht es auch im Schnellmenü (START).
+Dateien: A öffnen, Y neue Datei, X löschen (zweimal), SELECT umbenennen, B zurück. Los geht es in 3ds/Mivuu/texts, über
+"Übergeordneter Ordner" kommt man an den Rest der SD-Karte. Umbenennen und löschen geht nur bei Textdateien (.txt, .ini ...).
+Im Text: oben steht er, unten ist eine Tastatur in der Belegung deiner Sprache.
+- Steuerkreuz bewegt den Cursor. L halten + Steuerkreuz: auswählen. R halten: Zeilenanfang, Zeilenende, ganze Seite.
+- A neue Zeile, Y rückgängig, X Menü, START speichern, SELECT Tastatur des 3DS, B zurück.
+- Umschalten zweimal schnell: bleibt an. "#+=" Zeichen, "äöü" Umlaute und Akzente.
+- Oranger Punkt: noch nicht gespeichert. Wird Mivuu übers HOME-Menü beendet, landet es in 3ds/Mivuu/texts/recovery.txt.
+- Dateien bis 256 KB. Kodierung (UTF-8 oder Latin-1) und Zeilenenden (Windows oder Unix) bleiben, wie sie waren.
+
 CARDUU UND PULSUU
-Aus, bis du mitmachst: Einstellungen > "Carduu und Pulsuu" oder eins der Widgets antippen (X > "Neuer Ordner / Widget").
+Zweites Symbol im Dock, auch als Widgets (X > "Neuer Ordner / Widget"). Mivuu zeigt am Anfang einmal, was geteilt würde,
+vor dem Mitmachen wird nichts gesendet. X auf deiner eigenen Karte zeigt Pulsuu.
 - Carduu: deine Spielerkarte mit Mii, Name, Land, Spielzeit, Erfolgen und deinen 3 meistgespielten Spielen. Bist du
   online, triffst du bis zu drei andere am Tag und sammelst ihre Karten. Je mehr Stunden, desto andere Farben.
 - Im Album: A dreht eine Karte um, Y meldet und entfernt sie, X entfernt sie nur. Neue Karten sind erst verdeckt.

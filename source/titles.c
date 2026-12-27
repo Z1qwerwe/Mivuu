@@ -86,8 +86,8 @@ void cardEmpty(Item *it)
 	memset(it, 0, sizeof *it);
 	it->kind = ITEM_CARD;
 	it->media = MEDIATYPE_GAME_CARD;
-	strcpy(it->name, T("Keine Spielkarte"));
-	strcpy(it->publisher, T("Steck einfach ein Spiel ein"));
+	snprintf(it->name, sizeof it->name, "%s", T("Keine Spielkarte"));
+	snprintf(it->publisher, sizeof it->publisher, "%s", T("Steck einfach ein Spiel ein"));
 	strcpy(it->dir, "system/card");
 }
 
@@ -109,7 +109,7 @@ bool cardLoad(Item *it)
 		snprintf(it->dir, sizeof it->dir, "games/ds-%s", code);
 		strcpy(it->publisher, "Nintendo DS");
 	}
-	if (!it->name[0]) strcpy(it->name, T("Spielkarte"));
+	if (!it->name[0]) snprintf(it->name, sizeof it->name, "%s", T("Spielkarte"));
 	return true;
 }
 
@@ -231,6 +231,7 @@ void titlesLoad(const char *cache, void (*progress)(void))
 
 	static const struct { NS_APPID id; int glyph, small; const char *name, *dir; } dock[DOCK] = {
 		{ APPID_GAME_NOTES, sheet_sys_notes_idx, sheet_sml_notes_idx, "Notuu", "system/notes" },
+		{ 0, sheet_sys_carduu_idx, sheet_sml_carduu_idx, "Carduu", "system/carduu" }, // kein Applet, activate() oeffnet das Album
 		{ APPID_FRIENDS_LIST, sheet_sys_friends_idx, sheet_sml_friends_idx, "Freundesliste", "system/friends" },
 		{ APPID_NOTIFICATIONS, sheet_sys_news_idx, sheet_sml_news_idx, "Mitteilungen", "system/notifications" },
 		{ APPID_WEB, sheet_sys_web_idx, sheet_sml_web_idx, "Internetbrowser", "system/browser" },
@@ -243,22 +244,22 @@ void titlesLoad(const char *cache, void (*progress)(void))
 		it->applet = dock[i].id;
 		it->glyph = dock[i].glyph;
 		it->small = dock[i].small;
-		strcpy(it->name, T(dock[i].name));
-		strcpy(it->publisher, i ? "System" : "Mivuu");
+		snprintf(it->name, sizeof it->name, "%s", T(dock[i].name));
+		strcpy(it->publisher, i > 1 ? "System" : "Mivuu");
 		strcpy(it->dir, dock[i].dir);
 	}
 	for (int i = 0; i < PICTURES; i++) {
 		Item *it = &items[gameCount + DOCK + i];
 		memset(it, 0, sizeof *it);
 		it->kind = ITEM_PICTURE;
-		strcpy(it->name, T("Bild"));
+		snprintf(it->name, sizeof it->name, "%s", T("Bild"));
 		snprintf(it->dir, sizeof it->dir, "widgets/%d", i + 1);
 	}
 	for (int i = 0; i <= FOLDERS; i++) { // der letzte ist das Theme
 		Item *it = &items[gameCount + DOCK + PICTURES + i];
 		memset(it, 0, sizeof *it);
 		it->kind = i < FOLDERS ? ITEM_FOLDER : ITEM_THEME;
-		strcpy(it->name, i < FOLDERS ? T("Ordner") : "Theme");
+		snprintf(it->name, sizeof it->name, "%s", i < FOLDERS ? T("Ordner") : "Theme");
 		if (i < FOLDERS) snprintf(it->dir, sizeof it->dir, "folders/%d", i + 1);
 		else strcpy(it->dir, "theme");
 	}

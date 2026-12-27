@@ -23,7 +23,7 @@ folders and settings stay. Nothing is downloaded without your OK.
 Your version is shown at the very bottom of the settings. If it does not work, you can still update by hand.
 
 LANGUAGE
-German or English: at the very start of the setup, or later in X > Settings > "Language". Game names keep the language
+German, English or French: at the very start of the setup, or later in X > Settings > "Language". Game names keep the language
 set in the System Settings of your 3DS.
 
 NINTENDO OR PRETENDO
@@ -86,8 +86,24 @@ Your notes, first icon in the dock. "Write" for text, "Draw" for pictures with t
 - X on a game > "Notes about it" shows only the notes for that game.
 - While drawing: X eraser, Y undo, START clear, B saves and closes.
 
+CHANGE THE TEXTS OF MIVUU (on a PC)
+3ds/Mivuu/mivuu_textes.py is a small editor (Python 3.8 or newer, its window is in French) for all German, English and French
+texts. It writes 3ds/Mivuu/lang.txt, which Mivuu reads when it starts. Delete that file to get the original texts back.
+
+TEXTUU, THE TEXT EDITOR
+Off at first. To turn it on: "+ New" at the top left > "Textuu". With the tile it is also in the quick menu (START).
+Files: A open, Y new file, X delete (twice), SELECT rename, B back. It starts in 3ds/Mivuu/texts, "Parent folder" leads to the
+rest of the SD card. Only text files (.txt, .ini, .cfg, .json, .md, .lua ...) can be renamed or deleted here.
+In a text: the top screen shows it, the bottom screen is a keyboard in the layout of your language.
+- D-Pad moves the cursor. Hold L + D-Pad: select. Hold R + D-Pad: start / end of line, page up / down.
+- A new line, Y undo, X menu, START save, SELECT keyboard of the 3DS, B back.
+- Shift twice quickly keeps capitals on. "#+=" symbols, "éàç" accents.
+- An orange dot means unsaved changes. If Mivuu is closed from the HOME Menu they go to 3ds/Mivuu/texts/recovery.txt.
+- Files up to 256 KB. Encoding (UTF-8 or Latin-1) and line ends (Windows or Unix) stay as they were.
+
 CARDUU AND PULSUU
-Off until you join: Settings > "Carduu and Pulsuu", or tap one of the widgets (X > "New folder / widget").
+Second icon in the dock, also as widgets (X > "New folder / widget"). Mivuu shows once at the start what would be shared,
+nothing is sent before you join. X on your own card shows Pulsuu.
 - Carduu: your player card with Mii, name, country, playtime, achievements and your 3 most played games. While you are
   online you meet up to three other players a day and collect their cards. More hours give the card a different color.
 - In the album: A flips a card, Y reports and removes it, X only removes it. New cards show a question mark at first.

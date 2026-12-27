@@ -76,7 +76,7 @@ int juxtParse(const char *html, JuxtPost *out, int max)
 		if ((a = find(p, end, "class=\"extra-info\"")) && (a = find(a, end, "href=\"/titles/")) && (a = find(a, end, ">")) && (b = find(a, end, "</a>"))) plain(a, b, o->game, sizeof o->game);
 		if ((a = find(p, end, "class=\"post-content-text-container")) && (a = find(a, end, ">")) && (b = find(a, end, "</div>"))) plain(a, b, o->text, sizeof o->text);
 		if ((a = find(p, end, "class=\"painting\"")) && (a = find(a, end, "src=\"")) && (b = strchr(a, '"')) && b < end && b - a < (int)sizeof o->drawing - 6) plain(a, b, o->drawing, sizeof o->drawing);
-		if (!o->text[0]) strcpy(o->text, find(p, end, "class=\"painting\"") ? T("hat etwas gezeichnet") : T("hat einen Screenshot gepostet"));
+		if (!o->text[0]) snprintf(o->text, sizeof o->text, "%s", find(p, end, "class=\"painting\"") ? T("hat etwas gezeichnet") : T("hat einen Screenshot gepostet"));
 		if (o->name[0]) n++;
 	}
 	return n;

@@ -36,7 +36,7 @@ int friendsLoad(Friend *out, const char *file)
 			if (haveInfo) memcpy(name, info[i].screenName, sizeof info[i].screenName);
 			ssize_t len = utf16_to_utf8((u8 *)f->name, name, sizeof f->name - 1);
 			f->name[len > 0 ? len : 0] = 0;
-			if (!f->name[0]) strcpy(f->name, T("Freund"));
+			if (!f->name[0]) snprintf(f->name, sizeof f->name, "%s", T("Freund"));
 			if (haveInfo && *(u8 *)&info[i].mii == 3) { f->hasMii = true; memcpy(f->mii, &info[i].mii, MII_BYTES); }
 			f->online = havePresence && presence[i].isPresenceLoaded;
 			if (haveGame && f->online) f->game = games[i].game.titleId;
