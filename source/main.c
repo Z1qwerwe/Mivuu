@@ -70,7 +70,7 @@ typedef struct { CellKind kind; int item, w, col, row, cols, rows; float x, y, k
 static struct { Cell *c; int n; } lists[FOLDERS + 1];
 static int view, cellCap, maxCol;
 static u8 *taken; // je Spalte: belegte Reihen als Bits
-static struct { bool dark; int theme, sorted, rows, animated, card, quiet, lang, online, hideCountry; char channel[24], lastMsg[24], cardName[44]; } cfg = { .rows = 2, .lang = -1 }; // lang: 0 Deutsch, 1 Englisch, -1 noch nie gewaehlt
+static struct { bool dark; int theme, sorted, rows, animated, card, quiet, lang, online, hideCountry, cardNote, noteSent; char channel[24], lastMsg[24], cardName[44]; } cfg = { .rows = 2, .lang = -1 }; // lang: 0 Deutsch, 1 Englisch, -1 noch nie gewaehlt
 static const struct { float tile, pitch, y; } grids[5] = { { 0 }, { 118, 126, 53 }, { TILE_PX, PITCH, ROW_Y }, { 41, 47, ROW_Y }, { 30, 35, ROW_Y } }; // nach Reihen
 #define grid grids[cfg.rows]
 #define cells lists[view].c
@@ -253,7 +253,7 @@ static struct {
 	u8 color[3][3];
 } job;
 
-typedef enum { NET_SEARCH, NET_LIST, NET_THUMB, NET_AUTO, NET_MII, NET_FRIENDS, NET_FRIENDMII, NET_LOGIN, NET_UNLINK, NET_MSGS, NET_SEND, NET_PAIR, NET_JUXT, NET_JUXTFACE, NET_JUXTPIC, NET_CLOUD, NET_NOW, NET_SAY, NET_CARDMII, NET_ANIM, NET_CHECK, NET_UPDATE } NetType;
+typedef enum { NET_SEARCH, NET_LIST, NET_THUMB, NET_AUTO, NET_MII, NET_FRIENDS, NET_FRIENDMII, NET_LOGIN, NET_UNLINK, NET_MSGS, NET_SEND, NET_PAIR, NET_JUXT, NET_JUXTFACE, NET_JUXTPIC, NET_CLOUD, NET_NOW, NET_SAY, NET_NOTE, NET_MYNOTE, NET_CARDMII, NET_ANIM, NET_CHECK, NET_UPDATE } NetType;
 static struct {
 	volatile int state;
 	NetType type;
@@ -656,6 +656,8 @@ static void loadAnim(void)
 	remove(tmp);
 }
 
+static u32 *noteWork(const char *s);
+static const char *notePack(void);
 static void cloudWork(void) // spricht mit unserem Server
 {
 	char key[33], *b;
@@ -666,6 +668,17 @@ static void cloudWork(void) // spricht mit unserem Server
 	if (!netReady()) { net.status = NET_NO_WIFI; return; }
 	if (!cloudKey(ROOT "/cloud-key.txt", key)) { net.status = NET_TLS; return; }
 	if (net.type == NET_SAY) { net.ok = cloudSay(cloudHost, cloudPort, key, net.text, net.id, &net.status); return; }
+	if (net.type == NET_NOTE) { // net.pixels: Zeichnung, sonst steht der Text in net.data
+		net.data = (u8 *)cloudNote(cloudHost, cloudPort, key, net.id, &net.status);
+		if (net.data && net.data[0] == 'z') net.pixels = noteWork((char *)net.data);
+		return;
+	}
+	if (net.type == NET_MYNOTE) {
+		const char *pack = notePack();
+		if (!pack) { net.status = NET_TOO_BIG; return; }
+		net.data = (u8 *)cloudSetNote(cloudHost, cloudPort, key, pack, &net.status);
+		return;
+	}
 	if (net.type == NET_NOW) { free(cloudPing(cloudHost, cloudPort, key, NULL, net.card.games[0].id, net.card.games[0].title, NULL, 0, &net.status)); return; }
 	if (withCard) {
 		u8 raw[MII_BYTES];
@@ -714,7 +727,7 @@ static void netWorker(void *arg)
 			snprintf(base, sizeof base, ROOT "/miis/%s", net.card.id);
 			net.pixels = codeImage(net.card.mii, base, "", true);
 		}
-		else if (net.type == NET_CLOUD || net.type == NET_NOW || net.type == NET_SAY) cloudWork();
+		else if (net.type >= NET_CLOUD && net.type <= NET_MYNOTE) cloudWork();
 		else if (net.type == NET_JUXTPIC) { // gross fuer oben, klein fuer die Kachel, hintereinander
 			size_t len;
 			u8 *png = juxtFace(net.posts[net.index].drawing, &len, &net.status);
@@ -1082,8 +1095,8 @@ static void saveSettings(void)
 	DiskFile d;
 	FILE *f = diskBegin(&d);
 	if (!f) return;
-	fprintf(f, "dark=%d\ntheme=%d\nsorted=%d\nrows=%d\nanimated=%d\ncard=%d\nquiet=%d\nlang=%d\nonline=%d\nhideCountry=%d\ncardName=%s\nchannel=%s\nlastMsg=%s\n",
-		cfg.dark, cfg.theme, cfg.sorted, cfg.rows, cfg.animated, cfg.card, cfg.quiet, cfg.lang, cfg.online, cfg.hideCountry, cfg.cardName, cfg.channel, cfg.lastMsg);
+	fprintf(f, "dark=%d\ntheme=%d\nsorted=%d\nrows=%d\nanimated=%d\ncard=%d\nquiet=%d\nlang=%d\nonline=%d\nhideCountry=%d\ncardNote=%d\nnoteSent=%d\ncardName=%s\nchannel=%s\nlastMsg=%s\n",
+		cfg.dark, cfg.theme, cfg.sorted, cfg.rows, cfg.animated, cfg.card, cfg.quiet, cfg.lang, cfg.online, cfg.hideCountry, cfg.cardNote, cfg.noteSent, cfg.cardName, cfg.channel, cfg.lastMsg);
 	diskEnd(&d, SETTINGS_FILE);
 }
 
@@ -1108,6 +1121,8 @@ static bool loadSettings(void) // false: erster Start
 		if (!strcmp(line, "quiet")) cfg.quiet = atoi(v);
 		if (!strcmp(line, "lang")) cfg.lang = atoi(v);
 		if (!strcmp(line, "online")) cfg.online = atoi(v);
+		if (!strcmp(line, "cardNote")) cfg.cardNote = atoi(v);
+		if (!strcmp(line, "noteSent")) cfg.noteSent = atoi(v);
 		if (!strcmp(line, "hideCountry")) cfg.hideCountry = atoi(v);
 		if (!strcmp(line, "cardName")) snprintf(cfg.cardName, sizeof cfg.cardName, "%s", v);
 		if (!strcmp(line, "theme")) cfg.theme = atoi(v);

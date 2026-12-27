@@ -265,7 +265,7 @@ static bool append(u8 **body, size_t *len, size_t *cap, Reader *r, size_t n)
 
 static u8 *request(int c, const char *method, const char *host, const char *path, const char *auth, const char *payload, size_t *len, int *status)
 {
-	static char head[6000];
+	static char head[9000];
 	static Reader r;
 	static char line[2100]; // die Weiterleitungen von GitHub sind lang
 	int n = snprintf(head, sizeof head, "%s %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: %s\r\nAccept: */*\r\n", method, path, host,

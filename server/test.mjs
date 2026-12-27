@@ -13,7 +13,7 @@ const fresh = () => db.prepare('DELETE FROM stats').run();
 
 assert.equal((await post('/v1/ping', 'x'))[0], 400);
 assert.equal((await post('/v1/ping', { key: 'short' }))[0], 400);
-assert.equal((await post('/v1/ping', { key: key(1), pad: 'x'.repeat(4000) }))[0], 413);
+assert.equal((await post('/v1/ping', { key: key(1), pad: 'x'.repeat(9999) }))[0], 413);
 assert.equal((await post('/v1/ping', { key: key(1) }))[1], 'card?');
 for (const bad of ['', '   ', 'F.u.c.k', 'sh1t', '\u202e']) assert.equal((await post('/v1/ping', { key: key(1), card: card(bad) }))[1], 'refused', bad);
 assert.equal((await post('/v1/ping', { key: key(1), card: card('Ana', { mii: "';--" }) }))[1], 'refused');
@@ -49,6 +49,23 @@ await post('/v1/ping', { key: key(4) }); // back in Mivuu
 await fresh();
 assert.match((await post('/v1/ping', { key: key(1) }))[1], /game\t0004000000030800\t1\t/);
 
+const note = async (n, body) => (await post('/v1/mynote', { key: key(n), note: body }))[1], read = async (n, other) => (await post('/v1/note', { key: key(n), other }))[1];
+const ana = (await db.prepare("SELECT pid FROM players WHERE name = 'Ana x'").first()).pid;
+assert.equal(await note(99, 'tHi'), 'card?');
+assert.equal(await note(1, 'tHello!\nWho plays 3DS?'), 'ok');
+assert.equal(await read(1, ''), 'tHello!\nWho plays 3DS?');
+assert.equal(await read(2, ana), 'tHello!\nWho plays 3DS?');
+assert.equal(await read(77, ana), '', 'only people who have the card');
+for (const bad of ['tfuck you', 'tsee www.x.y', 'tfoo.com', 'tcall 0664 123 45 67', 'tme@x', 'z3abc', 'z1<b>', 'x', 't', 5, null, 'z1' + 'a'.repeat(7001)]) assert.equal(await note(1, bad), 'refused', String(bad).slice(0, 20));
+assert.equal(await note(1, 'z1AbC-_9'), 'ok');
+assert.equal(await read(2, ana), 'z1AbC-_9');
+await post('/v1/report', { key: key(2), other: ana });
+assert.equal(await read(1, ''), '', 'gone after a report');
+assert.equal(await note(1, 'tAgain'), 'ok');
+assert.equal(await note(1, ''), 'ok');
+assert.equal(await read(1, ''), '');
+await note(1, 'tAgain');
+
 const id = (await db.prepare("SELECT pid FROM players WHERE name = 'Late'").first()).pid;
 for (let i = 1; i < 5; i++) await post('/v1/report', { key: key(100 + i), other: id });
 assert.equal((await db.prepare('SELECT hidden FROM players WHERE pid = ?').bind(id).first()).hidden, 0, 'strangers cannot hide anybody');
@@ -59,6 +76,7 @@ assert.equal((await db.prepare('SELECT hidden FROM players WHERE pid = ?').bind(
 
 await post('/v1/delete', { key: key(1) });
 assert.equal((await db.prepare("SELECT COUNT(*) n FROM players WHERE name = 'Ana x'").first()).n, 0);
+assert.equal((await db.prepare('SELECT COUNT(*) n FROM notes').first()).n, 0);
 await db.prepare("UPDATE players SET seen = 5 WHERE name = 'P5'").run();
 await (await mf.getWorker()).scheduled({ cron: '17 4 * * *' });
 assert.equal((await db.prepare("SELECT COUNT(*) n FROM players WHERE name = 'P5'").first()).n, 0);

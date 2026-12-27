@@ -215,3 +215,70 @@ bool cloudSay(const char *host, int port, const char *key, const char *what, con
 	free(r);
 	return ok;
 }
+
+char *cloudNote(const char *host, int port, const char *key, const char *other, int *status)
+{
+	char b[120];
+	size_t len;
+	snprintf(b, sizeof b, "{\"key\":\"%s\",\"other\":\"%s\"}", key, other);
+	char *r = (char *)netPost(host, port, "/v1/note", b, &len, status);
+	if (r && *status != 200) { free(r); r = NULL; }
+	return r;
+}
+
+char *cloudSetNote(const char *host, int port, const char *key, const char *note, int *status)
+{
+	static char b[INK_MAX + 100];
+	size_t n = 0, len;
+	add(b, sizeof b, &n, "{\"key\":\"%s\",\"note\":", key);
+	quoted(b, sizeof b, &n, note);
+	add(b, sizeof b, &n, "}");
+	if (n >= sizeof b) { *status = NET_TOO_BIG; return NULL; }
+	char *r = (char *)netPost(host, port, "/v1/mynote", b, &len, status);
+	if (r && *status != 200) { free(r); r = NULL; }
+	return r;
+}
+
+// Zeichen 0..43: Farbe + 11 * k, Laenge k + 1, bei k = 3 folgt die Laenge ab 4. 44..63: so viele Punkte wie in der Zeile darueber, 1..19, bei 63 folgt die Laenge ab 20.
+// Eine folgende Laenge ist eine Reihe von Zeichen, jedes 63 zaehlt voll und geht weiter.
+static const char ALPHA[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+bool inkPack(const uint8_t *px, int w, int h, char *out, size_t cap)
+{
+	size_t n = 0;
+	for (int i = 0; i < w * h; ) {
+		int same = 0, up = 0, rest;
+		while (i + same < w * h && px[i + same] == px[i]) same++;
+		while (i + up < w * h && px[i + up] == (i + up < w ? 0 : px[i + up - w])) up++;
+		if (n + 4 >= cap) return false;
+		if (up >= same) { out[n++] = ALPHA[44 + (up < 20 ? up - 1 : 19)]; rest = up - 20; i += up; }
+		else { out[n++] = ALPHA[px[i] + INKS * (same < 4 ? same - 1 : 3)]; rest = same - 4; i += same; }
+		if (rest >= 0) for (;; rest -= 63) {
+			if (n + 2 >= cap) return false;
+			out[n++] = ALPHA[rest < 63 ? rest : 63];
+			if (rest < 63) break;
+		}
+	}
+	out[n] = 0;
+	return true;
+}
+
+bool inkUnpack(const char *in, uint8_t *px, int w, int h)
+{
+	int i = 0;
+	while (*in) {
+		const char *at = strchr(ALPHA, *in++);
+		if (!at) return false;
+		const int c = at - ALPHA;
+		const bool up = c >= 44;
+		int len = up ? c - 43 : c / INKS + 1;
+		if (c == 63 || (!up && len == 4)) for (int more = 63; more == 63; len += more) {
+			if (!*in || !(at = strchr(ALPHA, *in++))) return false;
+			more = at - ALPHA;
+			if (len > w * h) return false;
+		}
+		if (len > w * h - i) return false;
+		for (; len; len--, i++) px[i] = !up ? c % INKS : i < w ? 0 : px[i - w];
+	}
+	return i == w * h;
+}

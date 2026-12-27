@@ -8,6 +8,7 @@
 static struct { C3D_Tex tex; int id; bool tried, ok; u32 used, born; } noteTex[NOTE_TEX];
 static struct {
 	char dir[48];                  // nur Notizen zu diesem Spiel, leer: alle
+	bool pick;                     // eine fuer die eigene Carduu aussuchen
 	int list[NOTES], n, sel, sure; // sel: 0 schreiben, 1 zeichnen, danach die Notizen; sure: hier wurde schon einmal auf Loeschen gedrueckt
 	float y;
 	u32 opened;
@@ -25,6 +26,7 @@ static struct {
 } pen;
 static const u16 inks[10] = { 0x2125, 0xE948, 0xFC60, 0xFE68, 0x4E0C, 0x2D7A, 0x43BE, 0x939D, 0xF3D6, 0x9327 };
 #define PAPER 0xFFFF
+static void noteOnCard(int id, bool gone), cardNoteTake(int id); // ui_cloud.c
 #define PAPER_INK C2D_Color32(58, 56, 72, 255)
 
 static const char *gameName(const char *dir)
@@ -150,6 +152,7 @@ static void openNotes(const char *dir, int id) // id: diese Notiz gleich waehlen
 	mode = MODE_NOTES;
 	snprintf(nu.dir, sizeof nu.dir, "%s", dir);
 	nu.sel = 0;
+	nu.pick = false;
 	nu.y = 0;
 	nu.opened = frame;
 	listNotes();
@@ -301,6 +304,7 @@ static void closePen(void)
 			penSave[at].id = pen.id;
 			pen.px = NULL;
 			notesSave();
+			noteOnCard(pen.id, false);
 			forget(pen.id);
 			say(T("Gespeichert!"));
 		}
@@ -332,7 +336,7 @@ static void noteWrite(int i) // -1: neue Notiz
 	if (i < 0 && noteCount == NOTES) { say(T("Alle Plätze sind voll, lösch erst eine Notiz")); return; }
 	if (!noteKeyboard(t)) return;
 	if (i < 0) { noteAdd(false, nu.dir, t); i = 0; }
-	else { strcpy(notes[i].text, t); notes[i].when = time(NULL); }
+	else { strcpy(notes[i].text, t); notes[i].when = time(NULL); noteOnCard(notes[i].id, false); }
 	forget(notes[i].id);
 	for (int k = 0; k < NOTES; k++) tileLines[k].id = 0; // die Plaetze sind verrutscht
 	notesSave();
@@ -370,6 +374,7 @@ static void noteDelete(int i)
 	const int id = notes[i].id, at = noteCell(id);
 	char path[80];
 	if (at >= 0) { const int s = sel; dropCell(at); sel = s > at ? s - 1 : s; lastCell = sel < cellCount ? sel : 0; saveLayout(); }
+	noteOnCard(id, true);
 	if (notes[i].drawing) {
 		snprintf(path, sizeof path, ROOT "/notes/%d.png", id);
 		remove(path);
@@ -478,7 +483,7 @@ static void drawNotes(void)
 	text(T("Zurück"), 28, 17, SMALL, 60, 0, INK);
 	const char *g = gameName(nu.dir);
 	if (g) snprintf(line, sizeof line, "Notuu  ·  %s", g); else strcpy(line, "Notuu");
-	text(line, 208, 17, NORMAL, 190, 1, INK);
+	text(nu.pick ? T("Für deine Karte") : line, 208, 17, NORMAL, 190, 1, INK);
 	panel(2, 318);
 	clip(34, 188);
 	for (int i = 0; i < nu.n + 2; i++) {
@@ -499,8 +504,8 @@ static void drawNotes(void)
 	}
 	clipOff();
 	if (rows > 2) C2D_DrawRectSolid(311, 42 + (140 - 280.0f / rows) * nu.y / (rows - 2), 0, 3, 280.0f / rows, C2D_Color32(160, 150, 220, 200));
-	footer('A', nu.sel < 2 ? T("Los") : T("Bearbeiten"), 16);
-	if (nu.sel >= 2) {
+	footer('A', nu.sel < 2 ? T("Los") : nu.pick ? T("Auf die Karte") : T("Bearbeiten"), 16);
+	if (nu.sel >= 2 && !nu.pick) {
 		const int at = noteCell(notes[nu.list[nu.sel - 2]].id);
 		footer('Y', at < 0 ? T("Anpinnen") : lists[0].c[at].w == 2 ? T("Kachel kleiner") : T("Kachel weg"), 114);
 		footer('X', nu.sure == nu.sel ? T("Wirklich?") : T("Löschen"), 236);
@@ -571,13 +576,15 @@ static void notesInput(u32 rep, u32 down, u32 up)
 		}
 	}
 	if (to != nu.sel && to >= 0 && to < all) { nu.sel = to; nu.sure = -1; hoverTime = 0; audioTick(false); }
-	if (down & KEY_B) { mode = MODE_GRID; hoverTime = 0; audioTick(false); return; }
+	if (down & KEY_B) { if (nu.pick) cardNoteTake(0); else { mode = MODE_GRID; hoverTime = 0; } audioTick(false); return; }
 	const int i = nu.sel >= 2 ? nu.list[nu.sel - 2] : -1;
 	if (go) {
 		if (nu.sel == 0) noteWrite(-1);
 		else if (nu.sel == 1) { if (noteCount == NOTES) say(T("Alle Plätze sind voll, lösch erst eine Notiz")); else if (openPen(0)) audioTick(true); }
+		else if (nu.pick) { cardNoteTake(notes[i].id); audioTick(true); }
 		else if (notes[i].drawing) { if (!penSave[0].px && !(job.state == BUSY && job.type == JOB_NOTESAVE) && openPen(notes[i].id)) audioTick(true); }
 		else noteWrite(i);
-	} else if (i >= 0 && down & KEY_Y) notePin(notes[i].id);
+	} else if (nu.pick) return;
+	else if (i >= 0 && down & KEY_Y) notePin(notes[i].id);
 	else if (i >= 0 && down & KEY_X) { if (nu.sure == nu.sel) noteDelete(i); else { nu.sure = nu.sel; audioTick(false); } }
 }

@@ -32,4 +32,11 @@ int cloudParse(const char *reply, Pulse *p, Card *out, int max); // Zahl der Kar
 bool cloudKey(const char *file, char key[33]);                   // laden oder einmalig auswuerfeln
 // me: eigene Karte oder NULL, title: Spiel, das gleich startet, oder NULL. got: Kennungen der zuletzt erhaltenen Karten
 char *cloudPing(const char *host, int port, const char *key, const Card *me, uint64_t playing, const char *title, const Card *got, int gotCount, int *status);
+char *cloudNote(const char *host, int port, const char *key, const char *other, int *status); // Notiz auf einer Karte, other leer: die eigene. NULL: Fehler
+char *cloudSetNote(const char *host, int port, const char *key, const char *note, int *status); // Antwort des Servers, note leer: keine mehr
+// Zeichnung aus Farbnummern 0..INKS - 1 (0: Papier) als Text packen und zurueck
+#define INKS 11
+#define INK_MAX 7000
+bool inkPack(const uint8_t *px, int w, int h, char *out, size_t cap); // false: passt nicht
+bool inkUnpack(const char *in, uint8_t *px, int w, int h);
 bool cloudSay(const char *host, int port, const char *key, const char *what, const char *other, int *status); // "report" oder "delete"

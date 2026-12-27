@@ -92,9 +92,12 @@ vorher wird nichts gesendet. Name und ob dein Land zu sehen ist, stellst du dort
 - Carduu: deine Spielerkarte mit Mii, Name, Land, Spielzeit, Erfolgen und deinen 3 meistgespielten Spielen. Bist du
   online, triffst du bis zu drei andere am Tag und sammelst ihre Karten. Je mehr Stunden, desto andere Farben.
 - Im Album: A dreht eine Karte um, Y meldet und entfernt sie, X entfernt sie nur. Neue Karten sind erst verdeckt.
+- Eine Notiz auf deiner Karte: dreh deine eigene Karte zweimal um, mit Y suchst du einen Text oder eine Zeichnung aus
+  Notuu aus. Alle, die deine Karte haben, sehen sie, auch wenn du sie änderst. X nimmt sie wieder weg. Links, lange
+  Nummern und Schimpfwörter gehen nicht, und wird eine Notiz gemeldet, ist sie sofort weg.
 - Pulsuu: wie viele gerade online sind und was auf echten 3DS gespielt wird, als Zahlen ohne Namen.
 - X auf deiner eigenen Karte zeigt Pulsuu. Nimm nicht deinen echten Namen.
-- Auf dem Server liegen deine Karte, das zuletzt in Mivuu gestartete Spiel, wann du zuletzt da warst und wessen
+- Auf dem Server liegen deine Karte samt Notiz, das zuletzt in Mivuu gestartete Spiel, wann du zuletzt da warst und wessen
   Karten du hast. Einstellungen > "Carduu und Pulsuu" > "Meine Daten löschen" entfernt alles und
   schaltet beides aus. Nach 60 Tagen ohne Besuch wird auch alles gelöscht.
 

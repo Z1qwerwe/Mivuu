@@ -10,6 +10,7 @@ const TABLES = [
 	`CREATE TABLE IF NOT EXISTS met (owner TEXT, other TEXT, at INTEGER, sent INTEGER DEFAULT 0, PRIMARY KEY (owner, other))`,
 	`CREATE INDEX IF NOT EXISTS met_other ON met (other)`,
 	`CREATE TABLE IF NOT EXISTS reports (pid TEXT, by TEXT, PRIMARY KEY (pid, by))`,
+	`CREATE TABLE IF NOT EXISTS notes (pid TEXT PRIMARY KEY, body TEXT)`,
 	`CREATE TABLE IF NOT EXISTS stats (id INTEGER PRIMARY KEY, at INTEGER, body TEXT)`,
 ];
 let ready;
@@ -30,6 +31,17 @@ function card(c) { // null: not acceptable
 		.map(g => ({ tid: g?.[0], title: clean(g?.[1], 40), min: number(g?.[2], 6e6) }))
 		.filter(g => TID.test(g.tid) && g.title && !rude(g.title));
 	return { name, mii: c.mii, country: /^[A-Z]{2}$/.test(c.country) ? c.country : '', games: games.map(g => `${g.tid};${g.min};${g.title}`).join('~'), hours: number(c.hours, 99999), awards: number(c.awards, 9999) };
+}
+
+// The note on a card: "t" + text, or "z1"/"z2" + a drawing (full or half size, packed by inkPack in cloud.c). null: not acceptable
+function note(s) {
+	if (s === '') return '';
+	if (typeof s !== 'string') return null;
+	if (s[0] === 'z') return /^z[12][\w-]{1,7000}$/.test(s) ? s : null;
+	if (s[0] !== 't') return null;
+	const text = s.slice(1).split('\n').slice(0, 8).map(l => clean(l, 200)).join('\n').trim().slice(0, 200);
+	const link = /https?:|www\.|[a-z0-9]\.(com|net|org|gg|de|at|ch|io|me|tv|link|app|xyz)\b|@|discord|snap|insta|tele?gram|whats/i;
+	return text && !rude(text) && !link.test(text) && !/\d{6}/.test(text.replace(/[\s().\/+-]/g, '')) ? 't' + text : null; // no links, no phone numbers
 }
 
 async function idOf(key) {
@@ -94,18 +106,34 @@ async function ping(db, pid, b, now) {
 async function report(db, pid, other) {
 	const known = await db.prepare('SELECT 1 FROM met WHERE owner = ? AND other = ?').bind(pid, other).first(); // only people whose card you have
 	if (!known) return 'ok';
-	await db.batch([db.prepare('INSERT OR IGNORE INTO reports (pid, by) VALUES (?, ?)').bind(other, pid),
+	await db.batch([db.prepare('DELETE FROM notes WHERE pid = ?').bind(other), // a reported note is gone at once
+		db.prepare('INSERT OR IGNORE INTO reports (pid, by) VALUES (?, ?)').bind(other, pid),
 		db.prepare('UPDATE players SET hidden = 1 WHERE pid = ?1 AND (SELECT COUNT(*) FROM reports WHERE pid = ?1) >= ?2').bind(other, HIDE_AT)]);
 	return 'ok';
 }
 
+async function readNote(db, pid, other) { // your own, or that of somebody whose card you have
+	const r = other === '' ? await db.prepare('SELECT body FROM notes WHERE pid = ?').bind(pid).first()
+		: await db.prepare('SELECT n.body FROM notes n JOIN met m ON m.other = n.pid AND m.owner = ? JOIN players p ON p.pid = n.pid AND p.hidden = 0 WHERE n.pid = ?').bind(pid, other).first();
+	return r?.body ?? '';
+}
+
+async function writeNote(db, pid, body) {
+	if (!await db.prepare('SELECT 1 FROM players WHERE pid = ?').bind(pid).first()) return 'card?';
+	const n = note(body);
+	if (n === null) return 'refused';
+	await (n ? db.prepare('INSERT INTO notes (pid, body) VALUES (?1, ?2) ON CONFLICT (pid) DO UPDATE SET body = ?2').bind(pid, n) : db.prepare('DELETE FROM notes WHERE pid = ?').bind(pid)).run();
+	return 'ok';
+}
+
 const forget = (db, pid) => db.batch([db.prepare('DELETE FROM players WHERE pid = ?').bind(pid), db.prepare('DELETE FROM met WHERE owner = ?1 OR other = ?1').bind(pid),
-	db.prepare('DELETE FROM reports WHERE by = ?1').bind(pid)]);
+	db.prepare('DELETE FROM reports WHERE by = ?1').bind(pid), db.prepare('DELETE FROM notes WHERE pid = ?').bind(pid)]);
 
 const PAGE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Mivuu online</title>
 <style>body{font:17px/1.6 system-ui;max-width:38rem;margin:3rem auto;padding:0 1rem;color:#2c2b36;background:#f6f5fb}@media(prefers-color-scheme:dark){body{color:#ecebf5;background:#17161f}}</style>
 <h1>Mivuu online</h1><p>This server runs Carduu and Pulsuu for the Mivuu launcher. Mivuu shows once what is shared before anything is sent, and you can turn both off in the settings.</p>
 <h2>What is stored</h2><p>Your player card: name, Mii look, country (you can leave it out), three most played games, total playtime and achievements.
+A note or drawing from Notuu, if you put one on your card.
 Also the game you started from Mivuu, when you were last here, and whose cards you have met. The 3DS identifies itself with a random key; the server only keeps a hash of it.</p>
 <h2>Who sees it</h2><p>Other Mivuu players who meet you get your card. Pulsuu only shows totals.</p>
 <h2>Deleting it</h2><p>In Mivuu: Settings &gt; Carduu and Pulsuu &gt; Delete my data. Everything is also deleted after ${KEEP_DAYS} days without a visit.</p>`;
@@ -117,7 +145,7 @@ export default {
 		if (req.method !== 'POST') return text('no', 405);
 		if (env.LIMIT && !(await env.LIMIT.limit({ key: req.headers.get('cf-connecting-ip') ?? '' })).success) return text('slow down', 429);
 		const raw = await req.text();
-		if (raw.length > 3000) return text('too big', 413);
+		if (raw.length > 9000) return text('too big', 413);
 		let b;
 		try { b = JSON.parse(raw); } catch { return text('bad', 400); }
 		const pid = await idOf(b?.key ?? ''), now = Math.floor(Date.now() / 1000);
@@ -125,6 +153,8 @@ export default {
 		await setup(env.DB);
 		if (path === '/v1/ping') return text(await ping(env.DB, pid, b, now));
 		if (path === '/v1/report') return text(/^[0-9a-f]{20}$/.test(b.other) ? await report(env.DB, pid, b.other) : 'bad');
+		if (path === '/v1/note') return text(b.other === '' || /^[0-9a-f]{20}$/.test(b.other) ? await readNote(env.DB, pid, b.other) : 'bad');
+		if (path === '/v1/mynote') return text(await writeNote(env.DB, pid, b.note));
 		if (path === '/v1/delete') { await forget(env.DB, pid); return text('ok'); }
 		return text('not found', 404);
 	},
@@ -133,6 +163,7 @@ export default {
 		await setup(env.DB);
 		await env.DB.batch([env.DB.prepare('DELETE FROM met WHERE owner IN (SELECT pid FROM players WHERE seen < ?1) OR other IN (SELECT pid FROM players WHERE seen < ?1)').bind(old),
 			env.DB.prepare('DELETE FROM reports WHERE pid IN (SELECT pid FROM players WHERE seen < ?1) OR by IN (SELECT pid FROM players WHERE seen < ?1)').bind(old),
+			env.DB.prepare('DELETE FROM notes WHERE pid IN (SELECT pid FROM players WHERE seen < ?)').bind(old),
 			env.DB.prepare('DELETE FROM players WHERE seen < ?').bind(old)]);
 	},
 };

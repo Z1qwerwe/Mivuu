@@ -12,7 +12,7 @@ Made by Z1qwer.
 - Tiles you can move, folders, and widgets for clock, music and Juxt posts (drawings included)
 - Music player for your own albums, keeps playing with the lid closed when headphones are plugged in
 - Notuu: write and draw notes and pin them to the HOME screen
-- Carduu: collect player cards from around the world
+- Carduu: collect player cards from around the world, with a note or drawing from Notuu on them
 - Pulsuu: see what the 3DS world is playing
 - Covers, backgrounds and logos from SteamGridDB, also animated
 - Autostart, and the HOME Button leads from a game back to Mivuu (by restarting, **unsaved progress is lost**)

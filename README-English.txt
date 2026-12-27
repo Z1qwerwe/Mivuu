@@ -92,9 +92,12 @@ nothing is sent before that page. You choose the name and whether your country i
 - Carduu: your player card with Mii, name, country, playtime, achievements and your 3 most played games. While you are
   online you meet up to three other players a day and collect their cards. More hours give the card a different color.
 - In the album: A flips a card, Y reports and removes it, X only removes it. New cards show a question mark at first.
+- A note on your card: flip your own card twice, Y picks a text or drawing from Notuu. Everyone who has your card can
+  see it, changes arrive too. X takes it off. Links, long numbers and swear words are refused, and a note that somebody
+  reports is removed at once.
 - Pulsuu: how many players are online and what is being played on real 3DS consoles right now, as numbers without names.
 - X on your own card shows Pulsuu. Pick a name that is not your real one.
-- The server stores your card, the game you last started from Mivuu, when you were last there and whose cards you got.
+- The server stores your card and the note on it, the game you last started from Mivuu, when you were last there and whose cards you got.
   Settings > "Carduu and Pulsuu" > "Delete my data" removes all of it and turns both off. 60 days without a visit
   also delete it.
 

@@ -50,6 +50,15 @@ int main(void)
 	assert(strstr(sent, "\"name\":\"A\\\"\\\\b\"") && strstr(sent, "\"now\":[\"0004000000030800\",\"Zel\\\"da\"]") && strstr(sent, "\"got\":["));
 	puts(sent);
 	assert(cloudSay("h", 1, key, "delete", "", &status));
+	enum { W = 288, H = 128 };
+	static uint8_t a[W * H], b[W * H];
+	static char s[W * H * 2];
+	for (int t = 0; t < 400; t++) { // vom leeren Blatt bis zum Rauschen
+		for (int i = 0; i < W * H; i++) a[i] = t < 2 ? t : rand() % 400 < t ? rand() % INKS : i ? a[i - 1] : 0;
+		assert(inkPack(a, W, H, s, sizeof s) && inkUnpack(s, b, W, H) && !memcmp(a, b, sizeof a));
+		if (t == 399) assert(!inkPack(a, W, H, s, 500));
+		for (int k = 0; k < 20; k++) { s[rand() % strlen(s)] = "Az_9<"[rand() % 5]; inkUnpack(s, b, W, H); } // kaputtes darf nur abgelehnt werden
+	}
 	free(cards);
 	puts("ok");
 }

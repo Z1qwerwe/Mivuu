@@ -13,8 +13,11 @@ static struct {
 	char report[21];
 	const char *err;
 	int sel, sure, sureKey;
-	float y, flip, sheen;
-	bool back, pulsuu;             // pulsuu: oben statt der eigenen Karte
+	float y, flip, sheen;          // flip: 0..1, von der Seite from zu side
+	int from, side;                // 0 vorn, 1 Spiele, 2 Notiz
+	bool pulsuu;                   // oben statt der eigenen Karte
+	struct { char id[21]; enum { N_NONE, N_LOAD, N_EMPTY, N_TEXT, N_DRAWING, N_FAIL } state; C3D_Tex tex; bool hasTex; Note text; } note; // von der gewaehlten Karte, id "me": die eigene
+	u64 noteNext;
 	u32 opened, reveal;
 } cl = { .sure = -1 };
 
@@ -22,6 +25,7 @@ static bool cloudThere(void) { return cloudHost[0]; }
 static bool cloudOn(void) { return cloudThere() && cfg.online == 1; }
 static const char *cardName(void) { return cfg.cardName[0] ? cfg.cardName : userName; }
 
+static void openCards(void);
 static void ownCard(void) // aus Name, Spielzeit und Erfolgen; das Mii ergaenzt der Netzwerk-Thread
 {
 	Card *c = &cl.me;
@@ -45,6 +49,141 @@ static void ownCard(void) // aus Name, Spielzeit und Erfolgen; das Mii ergaenzt 
 	}
 }
 
+static void noteOnCard(int id, bool gone) // die Notiz wurde geaendert oder geloescht
+{
+	if (!id || id != cfg.cardNote) return;
+	if (gone) cfg.cardNote = 0;
+	cfg.noteSent = false;
+	cl.noteNext = 0;
+	saveSettings();
+}
+
+static const char *notePack(void) // im Netzwerk-Thread: die Notiz aus net.text und net.index fuer den Server. NULL: geht nicht
+{
+	static char out[INK_MAX];
+	char base[80];
+	if (!net.index) return net.text;
+	snprintf(base, sizeof base, ROOT "/notes/%d", net.index);
+	u16 *px = paperPixels((ImageSrc){ base }, NOTE_W, NOTE_H);
+	u8 *ink = px ? malloc(NOTE_W * NOTE_H) : NULL;
+	bool ok = false;
+	if (ink) {
+		for (int i = 0; i < NOTE_W * NOTE_H; i++) {
+			ink[i] = 255; // Rand eines Strichs, kommt gleich dran
+			if (px[i] == PAPER) ink[i] = 0;
+			for (int c = 0; c < 10; c++) if (px[i] == inks[c]) ink[i] = c + 1;
+		}
+		for (int i = 0; i < NOTE_W * NOTE_H; i++) if (ink[i] == 255) { // Papier oder die Farbe des Strichs daneben, je nachdem, was naeher ist
+			const int x = i % NOTE_W, y = i / NOTE_W, R = px[i] >> 11, G = px[i] >> 6 & 31, B = px[i] & 31;
+			int best = 1 << 20, to = 0;
+			bool beside = false;
+			for (int pass = 0; pass < 2 && !beside; pass++) for (int c = 0; c <= 10; c++) {
+				bool near = !c || pass;
+				for (int v = y - 2; v <= y + 2 && !near; v++) for (int u = x - 2; u <= x + 2; u++)
+					if (v >= 0 && v < NOTE_H && u >= 0 && u < NOTE_W && ink[v * NOTE_W + u] == c) near = beside = true;
+				if (!near) continue;
+				const u16 q = c ? inks[c - 1] : PAPER;
+				const int d = (R - (q >> 11)) * (R - (q >> 11)) + (G - (q >> 6 & 31)) * (G - (q >> 6 & 31)) + (B - (q & 31)) * (B - (q & 31));
+				if (d < best) { best = d; to = c; }
+			}
+			ink[i] = 128 | to;
+		}
+		for (int i = 0; i < NOTE_W * NOTE_H; i++) ink[i] &= 127;
+		strcpy(out, "z1");
+		if (!(ok = inkPack(ink, NOTE_W, NOTE_H, out + 2, sizeof out - 2))) { // zu voll: halb so gross
+			for (int y = 0; y < NOTE_H / 2; y++) for (int x = 0; x < NOTE_W / 2; x++) {
+				const u8 *p = &ink[y * 2 * NOTE_W + x * 2];
+				ink[y * (NOTE_W / 2) + x] = p[0] ? p[0] : p[1] ? p[1] : p[NOTE_W] ? p[NOTE_W] : p[NOTE_W + 1];
+			}
+			strcpy(out, "z2");
+			ok = inkPack(ink, NOTE_W / 2, NOTE_H / 2, out + 2, sizeof out - 2);
+		}
+	}
+	free(ink);
+	free(px);
+	return ok ? out : NULL;
+}
+
+static u32 *noteWork(const char *s) // im Netzwerk-Thread: Zeichnung vom Server als Textur, 512 x 128
+{
+	const int half = s[1] == '2' ? 2 : 1;
+	u8 *ink = malloc(NOTE_W * NOTE_H);
+	u16 *to = NULL;
+	if (ink && s[1] && inkUnpack(s + 2, ink, NOTE_W / half, NOTE_H / half) && (to = calloc(512 * 128, 2)))
+		for (int y = 0; y < NOTE_H; y++) for (int x = 0; x < NOTE_W; x++) {
+			const int c = ink[y / half * (NOTE_W / half) + x / half], m = (x & 1) | (y & 1) << 1 | (x & 2) << 1 | (y & 2) << 2 | (x & 4) << 2 | (y & 4) << 3;
+			to[((y >> 3) * 64 + (x >> 3)) * 64 + m] = c ? inks[c - 1] : PAPER;
+		}
+	free(ink);
+	return (u32 *)to;
+}
+
+static bool noteNet(u64 now)
+{
+	if (cloudOn() && cl.sent && !cfg.noteSent && now >= cl.noteNext && !penSave[0].px && !(job.state != IDLE && job.type == JOB_NOTESAVE)) {
+		const int i = cfg.cardNote ? noteFind(cfg.cardNote) : -1;
+		cl.noteNext = now + 60000;
+		net.index = i >= 0 && notes[i].drawing ? notes[i].id : 0;
+		if (i >= 0) snprintf(net.text, sizeof net.text, "t%s", notes[i].text); else net.text[0] = 0;
+		net.game = cfg.cardNote;
+		startNet(NET_MYNOTE);
+		return true;
+	}
+	if (mode != MODE_CARDS || !cloudOn() || frame - cl.opened < 24 || (!cl.sel && !cfg.noteSent)) return false; // erst wenn man auf einer Karte stehen bleibt
+	const char *id = cl.sel ? cards[cl.sel - 1].id : "me";
+	if (cl.note.state && !strcmp(cl.note.id, id)) return false;
+	strcpy(cl.note.id, id);
+	cl.note.state = N_LOAD;
+	strcpy(net.id, cl.sel ? id : "");
+	startNet(NET_NOTE);
+	return true;
+}
+
+static void noteDone(void)
+{
+	if (net.type == NET_MYNOTE) {
+		const char *r = (char *)net.data;
+		if (net.status != NET_TOO_BIG && !r) return; // spaeter nochmal
+		if (r && !strcmp(r, "card?")) { cl.sent = false; cl.next = 0; return; }
+		if (net.game != cfg.cardNote) return;        // inzwischen eine andere
+		if (!strcmp(cl.note.id, "me")) cl.note.state = N_NONE;
+		if (r && !strcmp(r, "ok")) { cfg.noteSent = true; if (cfg.cardNote) say(T("Deine Notiz ist auf der Karte")); }
+		else {
+			say(r ? T("Ohne Links, Nummern, Schimpfwörter") : T("Die Zeichnung ist dafür zu voll"));
+			cfg.cardNote = 0;
+			cl.noteNext = 0;
+		}
+		saveSettings();
+		return;
+	}
+	const char *id = cl.sel ? cards[cl.sel - 1].id : "me";
+	if (strcmp(cl.note.id, id) || strcmp(net.id, cl.sel ? id : "")) { cl.note.state = N_NONE; return; }
+	const char *s = (char *)net.data;
+	cl.note.state = !s ? N_FAIL : !s[0] ? N_EMPTY : N_FAIL;
+	if (s && s[0] == 't') {
+		cl.note.text = (Note){ .id = 1 };
+		snprintf(cl.note.text.text, sizeof cl.note.text.text, "%s", s + 1);
+		cl.note.state = N_TEXT;
+	} else if (net.pixels && (cl.note.hasTex || (cl.note.hasTex = makeTex(&cl.note.tex, 512, 128, GPU_RGB565)))) {
+		memcpy(cl.note.tex.data, net.pixels, 512 * 128 * 2);
+		C3D_TexFlush(&cl.note.tex);
+		cl.note.state = N_DRAWING;
+	}
+}
+
+static void cardNoteTake(int id) // aus Notuu zurueck, 0: keine genommen
+{
+	openCards();
+	cl.sel = 0;
+	cl.side = cl.from = 2;
+	if (!id) return;
+	cfg.cardNote = id;
+	cfg.noteSent = false;
+	cl.noteNext = 0;
+	cl.note.state = N_NONE;
+	saveSettings();
+}
+
 static bool cloudNet(void) // Hauptthread: braucht der Server etwas? true: Auftrag laeuft
 {
 	const u64 now = osGetTime();
@@ -61,6 +200,7 @@ static bool cloudNet(void) // Hauptthread: braucht der Server etwas? true: Auftr
 		startNet(NET_CLOUD);
 		return true;
 	}
+	if (noteNet(now)) return true;
 	if (mode == MODE_CARDS) for (int k = 0; k < 12; k++) { // Gesichter: erst die gewaehlte, dann was zu sehen ist
 		const int i = k ? (int)roundf(cl.y) * 4 + k - 2 : cl.sel - 1;
 		if (i < 0 || i >= cardCount) continue;
@@ -86,6 +226,7 @@ static bool cloudNow(void) // ein Spiel startet: noch schnell Bescheid geben
 
 static void cloudDone(void) // laeuft in finishNet
 {
+	if (net.type == NET_NOTE || net.type == NET_MYNOTE) { noteDone(); return; }
 	if (net.type == NET_CARDMII) {
 		int t = 0;
 		for (int i = 0; i < CARD_FACES; i++) if (!cardFace[i].tried || (cardFace[t].tried && cardFace[i].used < cardFace[t].used)) t = i;
@@ -98,7 +239,8 @@ static void cloudDone(void) // laeuft in finishNet
 	if (net.type == NET_SAY) {
 		if (net.ok && !strcmp(net.text, "delete") && cfg.online == 2) {
 			cfg.online = 3; // aus, bis man es selbst wieder einschaltet
-			cl.sent = cl.known = false;
+			cl.sent = cl.known = cfg.noteSent = false; // kommt beim Wiedereinschalten neu
+			cl.note.state = N_NONE;
 			saveSettings();
 			say(T("Deine Karte ist gelöscht"));
 			if (mode == MODE_LIST && page.id == PAGE_ONLINE) fillPage();
@@ -177,19 +319,45 @@ static void sheenBand(float x, float w, float a, u32 rgb) // schraeger Lichtstre
 	}
 }
 
+static int noteOf(int sel) { return strcmp(cl.note.id, sel ? cards[sel - 1].id : "me") ? N_NONE : cl.note.state; }
+
+static void cardNote(int sel) // Rueckseite mit dem Zettel aus Notuu
+{
+	static NoteLines lines;
+	const int s = noteOf(sel);
+	const float x = -127, y = -46, w = 254, h = w * NOTE_H / NOTE_W;
+	if (s == N_DRAWING) {
+		const Tex3DS_SubTexture sub = { NOTE_W, NOTE_H, 0, 1, NOTE_W / 512.0f, 0 };
+		image((C2D_Image){ &cl.note.tex, &sub }, x, y, w / NOTE_W, 1);
+		return;
+	}
+	C2D_DrawRectSolid(x, y, 0, w, h, C2D_Color32(255, 247, 214, 255));
+	if (s != N_TEXT) {
+		const bool set = !sel && cfg.cardNote;
+		const char *t = s == N_FAIL ? T("Die Notiz lädt gerade nicht") : set && !cfg.noteSent ? T("Wird auf die Karte gelegt ...") : s == N_EMPTY && set ? T("Wurde entfernt, such eine andere aus") : s == N_EMPTY || (!sel && !set) ? T("Noch keine Notiz") : T("Moment ...");
+		text(t, 0, !sel && !set ? 2 : 11, NORMAL, w - 16, 1, PAPER_INK);
+		if (!sel && !set) text(T("Such eine aus. Alle mit deiner Karte sehen sie."), 0, 22, SMALL, w - 12, 1, PAPER_INK);
+		return;
+	}
+	const NoteLines *l = (lines.id = -1, linesOf(&cl.note.text, &lines, 236, 6, NORMAL));
+	const int show = l->n < 6 ? l->n : 6;
+	for (int i = 0; i < show; i++) text(l->s[i], x + 9, 11 + (i - (show - 1) / 2.0f) * 17, NORMAL, 238, 0, PAPER_INK);
+}
+
 static void bigCard(int sel, float cx, float cy, bool first)
 {
 	const Card *c = cardAt(sel);
 	const int age = frame - cl.reveal, t = tier(c->hours);
+	const int side = cl.flip < 0.5f ? cl.from : cl.side;
 	const bool secret = cl.reveal && age < 34;
-	float a[3], b[3], turn = cl.flip, wobble = 0.05f * sinf((frame - cl.opened) * 0.22f) * expf(-(float)(frame - cl.opened) / 14), jump = 0;
+	float a[3], b[3], wobble = 0.05f * sinf((frame - cl.opened) * 0.22f) * expf(-(float)(frame - cl.opened) / 14), jump = 0;
 	char line[120];
 	if (cl.reveal && age < 46) { // neue Karte: zittert, dreht sich um, Funken
 		if (age < 24) wobble += 0.05f * age / 24 * sinf(age * 1.3f);
 		else jump = sinf(fminf(1, (age - 24) / 20.0f) * 3.14159f);
 	}
 	const float half = cl.reveal && age >= 24 && age < 44 ? cosf((age - 24) / 20.0f * 3.14159f) : 1; // eine halbe Drehung, in der Mitte wird getauscht
-	const float squeeze = fmaxf(0.02f, fabsf(half * cosf(turn * 3.14159f))), size = (0.9f + 0.1f * easeBack((frame - cl.opened) / 16.0f)) * (1 + 0.08f * jump);
+	const float squeeze = fmaxf(0.02f, fabsf(half * cosf(cl.flip * 3.14159f))), size = (0.9f + 0.1f * easeBack((frame - cl.opened) / 16.0f)) * (1 + 0.08f * jump);
 	tierColors(t, a, b);
 	C2D_ViewReset();
 	C2D_ViewTranslate(cx + 5 * eye, cy - 10 * jump);
@@ -210,7 +378,8 @@ static void bigCard(int sel, float cx, float cy, bool first)
 		text("Carduu", -132, -58, SMALL, 90, 0, faint);
 		if (sel) snprintf(line, sizeof line, "#%d", cardCount - sel + 1); else snprintf(line, sizeof line, "%s", T("Deine Karte"));
 		text(line, 132, -58, SMALL, 110, 2, faint);
-		if (turn < 0.5f) {
+		if (side == 2) cardNote(sel);
+		else if (!side) {
 			faceOf(sel - 1, -84, 6, 92);
 			const bool big = textWidth(c->name, TITLE) < 160;
 			text(c->name, -26, -26, big ? TITLE : NORMAL, 162, 0, WHITE);
@@ -220,6 +389,10 @@ static void bigCard(int sel, float cx, float cy, bool first)
 			text(line, -26, 26, SMALL, 162, 0, WHITE);
 			snprintf(line, sizeof line, T("%u Erfolge"), c->awards);
 			text(line, -26, 44, SMALL, 162, 0, WHITE);
+			if (noteOf(sel) >= N_TEXT && cl.note.state != N_FAIL) { // hier haengt eine Notiz dran
+				C2D_DrawCircleSolid(122, 52, 0, 12, C2D_Color32(255, 255, 255, 235));
+				tinted(extra_i_text_idx, 122, 52, 0.6f, 0.6f, 0, between(a, b, 0.9f, 1));
+			}
 		} else {
 			text(c->gameCount ? T("Meistgespielt") : T("Noch nichts gespielt"), 0, -40, NORMAL, 260, 1, WHITE);
 			for (int i = 0; i < c->gameCount; i++) {
@@ -259,7 +432,7 @@ static void drawPulseTop(void);
 static void drawCardsTop(bool first)
 {
 	if (first) {
-		cl.flip += (cl.back - cl.flip) * 0.16f;
+		cl.flip += (1 - cl.flip) * 0.16f;
 		if (cl.sel && cards[cl.sel - 1].fresh && frame - cl.opened > 20 && !cl.reveal) { cl.reveal = frame; audioTick(true); }
 		if (cl.reveal && frame - cl.reveal == 40 && cl.sel) { cards[cl.sel - 1].fresh = false; cardsSave(); }
 		if (cl.reveal && frame - cl.reveal > 90) cl.reveal = 0;
@@ -309,7 +482,8 @@ static void drawCards(void)
 	clipOff();
 	if (rows > 2) C2D_DrawRectSolid(311, 42 + (140 - 280.0f / rows) * cl.y / (rows - 2), 0, 3, 280.0f / rows, C2D_Color32(160, 150, 220, 200));
 	footer('A', T("Umdrehen"), 16);
-	if (!cl.sel) { footer('Y', T("Einstellen"), 114); footer('X', cl.pulsuu ? T("Karte") : "Pulsuu", 236); }
+	if (!cl.sel && cl.side == 2) { footer('Y', T("Aussuchen"), 114); if (cfg.cardNote) footer('X', T("Entfernen"), 236); }
+	else if (!cl.sel) { footer('Y', T("Einstellen"), 114); footer('X', cl.pulsuu ? T("Karte") : "Pulsuu", 236); }
 	else {
 		footer('Y', cl.sure == cl.sel && cl.sureKey == 'Y' ? T("Wirklich?") : T("Melden"), 114);
 		footer('X', cl.sure == cl.sel && cl.sureKey == 'X' ? T("Wirklich?") : T("Entfernen"), 236);
@@ -322,8 +496,10 @@ static void openCards(void)
 	mode = MODE_CARDS;
 	cl.sel = 0;
 	for (int i = cardCount; i > 0; i--) if (cards[i - 1].fresh) cl.sel = i; // zuerst die neueste, die man noch nicht kennt
-	cl.y = cl.flip = 0;
-	cl.back = cl.pulsuu = false;
+	cl.y = 0;
+	cl.flip = 1;
+	cl.from = cl.side = 0;
+	cl.pulsuu = false;
 	cl.sure = -1;
 	cl.reveal = 0;
 	cl.opened = frame;
@@ -355,11 +531,17 @@ static void cardsInput(u32 rep, u32 down, u32 up)
 			if (t.px >= 18 && t.px < 302 && i < all) { if (i == cl.sel) go = true; else to = i; }
 		}
 	}
-	if (to != cl.sel && to >= 0 && to < all && !(cl.reveal && frame - cl.reveal < 42)) { cl.sel = to; cl.sure = -1; cl.back = cl.pulsuu = false; cl.reveal = 0; cl.opened = frame - 8; audioTick(false); }
+	if (to != cl.sel && to >= 0 && to < all && !(cl.reveal && frame - cl.reveal < 42)) { cl.sel = to; cl.sure = -1; cl.pulsuu = false; cl.from = cl.side = 0; cl.flip = 1; cl.reveal = 0; cl.opened = frame - 8; audioTick(false); }
 	if (down & KEY_B) { mode = MODE_GRID; hoverTime = 0; audioTick(false); return; }
-	if (go && !cl.reveal) { cl.pulsuu = false; cl.back = !cl.back; audioTick(true); return; }
+	if (go && !cl.reveal) { cl.pulsuu = false; cl.from = cl.side; cl.side = (cl.side + 1) % (!cl.sel || noteOf(cl.sel) == N_TEXT || noteOf(cl.sel) == N_DRAWING ? 3 : 2); cl.flip = 0; audioTick(true); return; }
 	const char key = down & KEY_Y ? 'Y' : down & KEY_X ? 'X' : 0;
 	if (!key || cl.reveal) return;
+	if (!cl.sel && cl.side == 2) { // die eigene Notiz
+		if (key == 'Y') { openNotes("", cfg.cardNote); nu.pick = true; }
+		else if (cfg.cardNote) { noteOnCard(cfg.cardNote, true); cl.note.state = N_NONE; say(T("Notiz von der Karte genommen")); }
+		audioTick(true);
+		return;
+	}
 	if (!cl.sel) { if (key == 'Y') { audioTick(true); openPage(PAGE_ONLINE); } else { cl.pulsuu = !cl.pulsuu; cl.opened = frame - 8; audioTick(true); } return; }
 	if (cl.sure != cl.sel || cl.sureKey != key) { cl.sure = cl.sel; cl.sureKey = key; audioTick(false); return; }
 	if (key == 'Y') { snprintf(cl.report, sizeof cl.report, "%s", cards[cl.sel - 1].id); say(T("Gemeldet und entfernt")); }
