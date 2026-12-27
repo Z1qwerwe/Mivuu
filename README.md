@@ -31,14 +31,6 @@ You need a 3DS with Luma3DS (13.5 or newer for autostart).
 
 Full guide: [English](README-English.txt) · [Deutsch](README.txt)
 
-## Server
-
-Carduu and Pulsuu talk to a small Cloudflare Worker, the code is in [`server`](server). Mivuu shows what is shared before anything is sent. "Delete my data" in the settings removes everything stored about you and turns both off.
-
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Z1qwerwe/Mivuu/tree/main/server)
-
-To use your own copy, put its address into `3ds/Mivuu/cloud.txt` on the SD card.
-
 ## Credits
 
 [libctru, citro2d, citro3d](https://github.com/devkitPro) · [Mbed TLS](https://github.com/Mbed-TLS/mbedtls) ·
