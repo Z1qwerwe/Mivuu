@@ -34,8 +34,14 @@ If the firmware itself cannot start, restore the known-good boot.firm at the SD 
 ## What still needs testing
 
 - The published v5 tag points to build 42. The distributed v5 launcher reports build 48. We need the matching source before integrating its UI and update workflow. This branch reads installed theme backgrounds and music and preserves unknown settings. It does not implement v5 smoothing or the shop.
-- Test a cold boot twice, disable and re-enable, then delete the flag independently. Check normal game launch, both LCDs during pause and resume, cancelling and confirming a switch, stereo, sleep, Power during a game, and browser return. A previous browser launch froze. Treat browser use as experimental.
+- Test a cold boot twice, disable and re-enable, then delete the flag independently. Check normal game launch, both LCDs during pause and resume, cancelling and confirming a switch, stereo, sleep, Power during a game, and browser return. Browser and Notifications launches have frozen on hardware. Treat both as experimental.
 - DS software, extended-memory games, application jumps, system settings and system applets still require testing. Report the console model, region, firmware version and steps. Review logs for private data before sharing them.
+
+## Testing Nintendo system applets
+
+Open Notifications, press X for **Original**, then return to Mivuu with HOME. Test the Internet Browser separately. The resident build passes a 768-byte default argument block and retries temporary APT failures for up to 100 intervals of 10 ms per stage. A foreground browser can stay open indefinitely.
+
+If an applet hangs, recover the console and copy `3ds/Mivuu/resident-applet.log` before opening another system applet. This file survives reboot and records APT results, foreground IDs and registration state without message contents or URLs. A normal game launch does not overwrite it.
 
 ## Checking the display during a switch
 
@@ -55,7 +61,7 @@ The archive includes the Luma source, license, loader patch, resident_home.inc a
 Run the host tests from the repository root.
 
 ```sh
-for test in home_mode session capture langtest; do
+for test in home_mode system_applet session capture langtest; do
     cc -Isource "tests/$test.c" -o "/tmp/mivuu-$test" && "/tmp/mivuu-$test" || exit 1
 done
 python3 -B tests/install_test.py

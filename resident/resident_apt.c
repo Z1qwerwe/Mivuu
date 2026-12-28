@@ -6,6 +6,7 @@
 #include "boot.h"
 #include "launch.h"
 #include "handoff.h"
+#include "system_applet.h"
 #include "../source/net.h"
 #define HOME_ATTR (BIT(29) | APTPOS_SYS)
 /*
@@ -669,31 +670,39 @@ static Result systemResult;
 
 APT_Command aptWaitForWakeUp(APT_Transition transition)
 {
-    unsigned missing=0;
+    AppletWait wait={0};
+    unsigned polls=0;
 	APT_Command cmd;
-	APT_NotifyToWait(APPID_HOMEMENU);
+	Result notify = APT_NotifyToWait(APPID_HOMEMENU);
+    if (transition==TR_SYSAPPLET) residentAppletLog("notify to wait",notify,false);
 	aptFlags &= ~FLAG_ACTIVE;
 	if (transition != TR_ENABLE)
 		APT_SleepIfShellClosed();
 	for (;;)
 	{
-        // A live browser can stay open indefinitely. Recover a missed wake
-        // only after APT confirms HOME is foreground and the target is gone.
         if (transition==TR_SYSAPPLET && LightEvent_WaitTimeout(&aptReceiveEvent,250000000LL)) {
             bool registered=true;
-            NS_APPID active=APPID_NONE;
-            Result query=APT_GetAppletManInfo(APTPOS_SYS,NULL,NULL,NULL,&active);
-            if (R_SUCCEEDED(query) && active==APPID_HOMEMENU &&
-                R_SUCCEEDED(APT_IsRegistered(systemTarget,&registered)) && !registered) {
-                if (++missing>=4 && !LightEvent_TryWait(&aptReceiveEvent)) {
-                    systemResult=-9;
-                    cmd=APTCMD_WAKEUP_CANCEL;
-                    break;
-                }
-            } else missing=0;
+            NS_APPID active=APPID_NONE, requested=APPID_NONE;
+            Result query=APT_GetAppletManInfo(APTPOS_SYS,NULL,&requested,NULL,&active);
+            Result registration=APT_IsRegistered(systemTarget,&registered);
+            ++polls;
+            if (polls==1 || polls==4 || polls==12 || polls==24 || polls==60) {
+                residentAppletLog("foreground",R_FAILED(query)?query:(Result)active,false);
+                residentAppletLog("requested",R_FAILED(query)?query:(Result)requested,false);
+                residentAppletLog("registered",R_FAILED(registration)?registration:(Result)registered,false);
+            }
+            if (systemAppletReturned(&wait,R_SUCCEEDED(query) && R_SUCCEEDED(registration) &&
+                    active==APPID_HOMEMENU,registered,requested==systemTarget) &&
+                    !LightEvent_TryWait(&aptReceiveEvent)) {
+                systemResult=-9;
+                cmd=APTCMD_WAKEUP_CANCEL;
+                break;
+            }
             continue;
         }
 		Result res = aptReceiveParameter(&cmd, NULL, NULL);
+        if (transition==TR_SYSAPPLET)
+            residentAppletLog("received",R_FAILED(res)?res:(Result)cmd,false);
 		if (R_SUCCEEDED(res)
 			&& (cmd==APTCMD_WAKEUP || cmd==APTCMD_WAKEUP_PAUSE || cmd==APTCMD_WAKEUP_EXIT || cmd==APTCMD_WAKEUP_CANCEL
 			|| cmd==APTCMD_WAKEUP_CANCELALL || cmd==APTCMD_WAKEUP_POWERBUTTON || cmd==APTCMD_WAKEUP_JUMPTOHOME
@@ -960,18 +969,37 @@ void aptLaunchLibraryApplet(NS_APPID appId, void* buf, size_t bufsize, Handle ha
 // capture and wait for a response that can race the browser's exit.
 Result residentLaunchApplet(NS_APPID id,void *buf,size_t size,Handle handle)
 {
+    static const u32 emptyArgs[SYSTEM_APPLET_ARGS / sizeof(u32)] = {0};
+    if ((!buf && size) || size>sizeof aptParameters) return -1;
+    const void *args=buf;
+    size_t bytes=size;
+    if (!buf && !size && !handle) {
+        args=emptyArgs;
+        bytes=sizeof emptyArgs;
+    }
     bool sleep=aptIsSleepAllowed();
     aptSetSleepAllowed(false);
     aptFlags &= ~FLAG_SPURIOUS;
-    residentBoot("system applet ID",id);
-    Result rc=APT_PrepareToStartSystemApplet(id);
-    residentBoot("system applet prepare",rc);
+    residentAppletLog("system applet ID",id,true);
+    residentAppletLog("argument bytes",bytes,false);
+    Result rc;
+    unsigned tries=0;
+    for (;;) {
+        rc=APT_PrepareToStartSystemApplet(id);
+        if (!retrySystemApplet(rc,tries)) break;
+        ++tries;
+        svcSleepThread(10000000LL);
+    }
+    residentAppletLog("prepare retries",tries,false);
+    residentAppletLog("system applet prepare",rc,false);
     if (R_FAILED(rc)) goto done;
 
     aptCallHook(APTHOOK_ONSUSPEND);
     aptDspSleep();
+    residentAppletLog("DSP suspended",0,false);
     rc=GSPGPU_SaveVramSysArea();
     if (R_SUCCEEDED(rc)) rc=GSPGPU_ReleaseRight();
+    residentAppletLog("release GSP",rc,false);
     if (R_FAILED(rc)) {
         residentBoot("system applet GSP error",rc);
         aptCallHook(APTHOOK_ONRESTORE);
@@ -980,8 +1008,15 @@ Result residentLaunchApplet(NS_APPID id,void *buf,size_t size,Handle handle)
     }
 
     aptFlags &= ~FLAG_ACTIVE;
-    rc=APT_StartSystemApplet(id,buf,size,handle);
-    residentBoot("system applet start",rc);
+    tries=0;
+    for (;;) {
+        rc=APT_StartSystemApplet(id,args,bytes,handle);
+        if (!retrySystemApplet(rc,tries)) break;
+        ++tries;
+        svcSleepThread(10000000LL);
+    }
+    residentAppletLog("start retries",tries,false);
+    residentAppletLog("system applet start",rc,false);
     if (R_FAILED(rc)) {
         restoreHomeGraphics(false);
         aptFlags |= FLAG_ACTIVE;
@@ -991,12 +1026,13 @@ Result residentLaunchApplet(NS_APPID id,void *buf,size_t size,Handle handle)
     systemTarget=id;
     systemResult=0;
     APT_Command wake=aptWaitForWakeUp(TR_SYSAPPLET);
-    residentBoot("system applet wake",wake);
+    residentAppletLog("system applet wake",wake,false);
     if (R_FAILED(restoreResult)) rc=restoreResult;
     else if (R_FAILED(systemResult)) rc=systemResult;
     else if (wake==APTCMD_WAKEUP_CANCEL || wake==APTCMD_WAKEUP_CANCELALL) rc=-5;
     else if (buf && size) memcpy(buf,aptParameters,size<sizeof aptParameters?size:sizeof aptParameters);
 done:
+    residentAppletLog("return to HOME",rc,false);
     aptSetSleepAllowed(sleep);
     return rc;
 }

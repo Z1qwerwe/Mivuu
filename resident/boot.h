@@ -7,3 +7,4 @@ void residentCheckFramebuffers(void);
 void residentMark(const char *stage, u32 frame);
 void residentStartMonitor(bool audio);
 void residentStopMonitor(void);
+void residentAppletLog(const char *stage, Result value, bool begin);

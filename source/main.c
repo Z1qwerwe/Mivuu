@@ -2697,6 +2697,7 @@ static void loadingScreen(void) { blankScreen(true); } // nur beim allerersten S
 static void launchApplet(NS_APPID id)
 {
 #ifdef MIVUU_RESIDENT
+    C3D_FrameSync();
     Result rc=residentLaunchApplet(id,NULL,0,0);
     hidScanInput();
     if (R_FAILED(rc)) {

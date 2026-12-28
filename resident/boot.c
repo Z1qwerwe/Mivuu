@@ -5,22 +5,36 @@
 
 // Close each record before the next potentially blocking startup operation.
 static LightLock traceLock = 1;
-void residentBoot(const char *stage, Result rc)
+
+static void traceRecord(const char *path, u64 *offset, const char *stage, Result rc)
 {
-    static u64 offset;
     Handle file;
     if (R_FAILED(FSUSER_OpenFileDirectly(&file, ARCHIVE_SDMC, fsMakePath(PATH_EMPTY,""),
-            fsMakePath(PATH_ASCII,"/3ds/Mivuu/resident-boot.log"),
-            FS_OPEN_CREATE | FS_OPEN_WRITE, 0))) return;
+            fsMakePath(PATH_ASCII,path), FS_OPEN_CREATE | FS_OPEN_WRITE, 0))) return;
     LightLock_Lock(&traceLock);
-    if (!offset) FSFILE_SetSize(file,0);
+    if (!*offset) FSFILE_SetSize(file,0);
     char line[96];
     int n = snprintf(line,sizeof line,"%08lX %s\n",(unsigned long)(u32)rc,stage);
     u32 wrote = 0;
     if (n > 0 && (size_t)n < sizeof line &&
-        R_SUCCEEDED(FSFILE_Write(file,&wrote,offset,line,n,FS_WRITE_FLUSH))) offset += wrote;
+        R_SUCCEEDED(FSFILE_Write(file,&wrote,*offset,line,n,FS_WRITE_FLUSH))) *offset += wrote;
     FSFILE_Close(file);
     LightLock_Unlock(&traceLock);
+}
+
+void residentBoot(const char *stage, Result rc)
+{
+    static u64 offset;
+    traceRecord("/3ds/Mivuu/resident-boot.log",&offset,stage,rc);
+}
+
+// Only the UI thread writes this trace. A reboot leaves the last attempt
+// intact until another system applet is opened. Never record message data.
+void residentAppletLog(const char *stage, Result rc, bool begin)
+{
+    static u64 offset;
+    if (begin) offset = 0;
+    if (offset < 4096) traceRecord("/3ds/Mivuu/resident-applet.log",&offset,stage,rc);
 }
 
 // Nintendo HOME starts these system titles after APT wake. PM selects
