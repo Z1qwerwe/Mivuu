@@ -1952,21 +1952,21 @@ static void art(int i, float cx, float cy, float size, bool big, float alpha)
 }
 
 // Hintergrund beider Screens: Grundmuster plus Theme (Farbverlauf oder eigenes Bild)
-static void backdrop(float w)
+static void drawBackdrop(float w, float opacity)
 {
-	C2D_DrawImageAt(C2D_SpriteSheetGetImage(w > 320 ? topBg : bottomBg, 0), 0, 0, 0, NULL, 1, 1);
+	image(C2D_SpriteSheetGetImage(w > 320 ? topBg : bottomBg, 0), 0, 0, 1, opacity);
 	if (cfg.theme==THEME_LOCAL && themeReady) {
         int i=themeIndex();
         int width=i<0 ? (int)w : localThemes[i].width[w<=320];
         float x=width>w && width<=512 ? (width-w)/2 : 0;
         Tex3DS_SubTexture sub={w,240,x/512,1,(x+w)/512,1-240.0f/256};
-        image((C2D_Image){w>320?&themeTex:&themeBottom,&sub},0,0,1,1);
-        C2D_DrawRectSolid(0,0,0,w,240,lookDark?C2D_Color32(12,14,22,78):C2D_Color32(255,255,255,42));
+        image((C2D_Image){w>320?&themeTex:&themeBottom,&sub},0,0,1,opacity);
+        C2D_DrawRectSolid(0,0,0,w,240,lookDark?C2D_Color32(12,14,22,78*opacity):C2D_Color32(255,255,255,42*opacity));
     } else if (cfg.theme == THEME_OWN && themeReady) {
 		const float x = (HERO_W - w) / 2;
 		const Tex3DS_SubTexture sub = { w, HERO_H, x / HERO_TW, 1, (x + w) / HERO_TW, 1 - (float)HERO_H / HERO_TH };
-		image((C2D_Image){ &themeTex, &sub }, 0, 0, 1, 0.8f);
-		C2D_DrawRectSolid(0, 0, 0, w, 240, lookDark ? C2D_Color32(20, 20, 32, 110) : C2D_Color32(255, 255, 255, 80));
+		image((C2D_Image){ &themeTex, &sub }, 0, 0, 1, 0.8f * opacity);
+		C2D_DrawRectSolid(0, 0, 0, w, 240, lookDark ? C2D_Color32(20, 20, 32, 110 * opacity) : C2D_Color32(255, 255, 255, 80 * opacity));
 		if (w <= 320) {
 			C2D_DrawRectSolid(0, 0, 0, w, 34, lookDark ? C2D_Color32(30, 30, 42, 190) : C2D_Color32(248, 247, 253, 205));
 			const u32 clear = lookDark ? C2D_Color32(30, 30, 42, 0) : C2D_Color32(248, 247, 253, 0), full = lookDark ? C2D_Color32(30, 30, 42, 210) : C2D_Color32(248, 247, 253, 215);
@@ -1975,10 +1975,12 @@ static void backdrop(float w)
 		}
 	} else if (cfg.theme > 0 && cfg.theme < THEME_COUNT) {
 		u32 c[4];
-		for (int i = 0; i < 4; i++) c[i] = C2D_Color32(themes[cfg.theme].c[i][0], themes[cfg.theme].c[i][1], themes[cfg.theme].c[i][2], lookDark ? 62 : 128);
+		for (int i = 0; i < 4; i++) c[i] = C2D_Color32(themes[cfg.theme].c[i][0], themes[cfg.theme].c[i][1], themes[cfg.theme].c[i][2], (lookDark ? 62 : 128) * opacity);
 		C2D_DrawRectangle(0, 0, 0, w, 240, c[0], c[1], c[2], c[3]);
 	}
 }
+
+static void backdrop(float w) { drawBackdrop(w, 1); }
 
 static void panel(float left, float right) // runde Kappen links und rechts, dazwischen gestreckte Mitte
 {
