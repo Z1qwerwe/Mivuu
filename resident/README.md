@@ -37,6 +37,13 @@ If the firmware itself cannot start, restore the known-good boot.firm at the SD 
 - Test a cold boot twice, disable and re-enable, then delete the flag independently. Check normal game launch, both LCDs during pause and resume, cancelling and confirming a switch, stereo, sleep, Power during a game, and browser return. A previous browser launch froze. Treat browser use as experimental.
 - DS software, extended-memory games, application jumps, system settings and system applets still require testing. Report the console model, region, firmware version and steps. Review logs for private data before sharing them.
 
+## Checking the display during a switch
+
+1. Suspend a game, select a second title, cancel the prompt, and resume the first game. Cancelling must leave it running.
+2. Suspend again and confirm **Switch**. The selected tile should animate before both screens fade completely to black. Watch for a split frame, the old prompt or a second flash of the grid. The close can take a moment while both screens remain black.
+3. Return to HOME, switch back, and repeat with the 3D slider on. A display timeout should cancel the switch with the first game still suspended.
+4. While a game is paused, press Power. Both panels should fade over the theme without sliding across either screen. B and A should leave the page open. Press HOME to fade back to the grid.
+
 ## Build from source
 
 Install devkitARM, libctru, citro2d/3d, the 3DS mbedTLS port, makerom, firmtool, Git, Python 3 and shasum. Run `./resident/build.sh` from the project root. It clones the pinned Luma3DS v13.5 commit into a temporary directory and applies the included loader patch. Set LUMA_DIR to a local clone with that tag for offline builds. The build does not touch an SD card. The output is `build-resident/Mivuu/Mivuu.zip`. Plain `make` builds the standard launcher.

@@ -1,6 +1,7 @@
 // Included by main.c so resident HOME uses the same tiles, folders and touch UI.
 static Session session;
 static int pendingItem = -1;
+static Title closeAfterFade;
 static void switchMenu(void);
 static const char *pausedName(void)
 {
@@ -62,12 +63,13 @@ static bool advanceMotion(void)
     return true;
 }
 
-static void beginSelected(void)
+static void beginSelected(Title closing)
 {
     if (!validSelection()) { say("Title unavailable"); return; }
+    closeAfterFade = closing;
     launchItem = pendingItem;
     launchTime = 0;
-    saveLast(launchItem);
+    if (!closing.id) saveLast(launchItem);
 }
 
 static void residentSelect(int i)
@@ -78,7 +80,7 @@ static void residentSelect(int i)
     if ((target.id>>32) != 0x00040000) { say("Unsupported title type"); return; }
     pendingItem = i;
     HomeAction action = selectTitle(&session,target);
-    if (action == START_TITLE) beginSelected();
+    if (action == START_TITLE) beginSelected((Title){0});
     else if (action == CONFIRM_SWITCH) switchMenu();
 }
 
@@ -104,6 +106,39 @@ static void finishSwitch(bool yes)
         yes = false;
     }
     if (decide(&session,yes,current) != CLOSE_TITLE) return;
-    if (!closePaused(current)) return;
-    beginSelected();
+    // Closing hands the LCDs to APT. Animate the launch while we still
+    // own both screens instead of cutting straight from the prompt to black.
+    beginSelected(current);
+}
+
+static void finishLaunch(void)
+{
+    Title closing = closeAfterFade;
+    closeAfterFade = (Title){0};
+    launchItem = -1;
+    launchTime = 0;
+    if (!validSelection()) { say("Title unavailable"); return; }
+    if (closing.id) {
+        // Wait for the final black frame on both LCDs before giving up GSP.
+        C3D_FrameSync();
+        for (int i=0; i<3; ++i) {
+            gspWaitForVBlank();
+            if (!gspIsPresentPending(GSP_SCREEN_TOP) && !gspIsPresentPending(GSP_SCREEN_BOTTOM)) break;
+            if (i==2) { say("Display busy. Switch cancelled."); return; }
+        }
+        Title current;
+        if (!residentCurrent(&current) || !sameTitle(current,closing) || !validSelection()) {
+            say("Title changed. Switch cancelled.");
+            return;
+        }
+        if (!closePaused(current)) return;
+        // APT may restore HOME with its LCDs masked. Keep drawing the last
+        // black frame until residentFrameReady has safely lifted the mask.
+        // The next iteration rechecks the destination before starting it.
+        launchItem = pendingItem;
+        launchTime = LAUNCH_FRAMES;
+        saveLast(launchItem);
+        return;
+    }
+    transfer(START_TITLE,session.next);
 }

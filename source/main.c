@@ -4474,10 +4474,7 @@ int main(int argc, char **argv)
 			for (int i = 0; i < 500 && !startNoted; i++) svcSleepThread(10000000); // das Erfolge-Modul startet gerade noch
 			trackStart();
 #ifdef MIVUU_RESIDENT
-            launchItem = -1;
-            launchTime = 0;
-            if (validSelection()) transfer(START_TITLE,session.next);
-            else say("Title unavailable");
+            finishLaunch();
             continue;
 #else
 #ifndef MIVUU_HOME

@@ -159,6 +159,7 @@ static bool powerInput(void)
         powerFrame = 0;
         powerTouch = 0;
         powerUntil = osGetTime()+250;
+        closeAfterFade = (Title){0};
         launchItem = -1;
         launchTime = 0;
         audioTick(false);
