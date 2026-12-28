@@ -1,0 +1,59 @@
+diff --git a/sysmodules/loader/Makefile b/sysmodules/loader/Makefile
+index f2b6656..e32309a 100755
+--- a/sysmodules/loader/Makefile
++++ b/sysmodules/loader/Makefile
+@@ -172,3 +172,8 @@ $(OFILES_SRC)	: $(HFILES_BIN)
+ #---------------------------------------------------------------------------------------
+ endif
+ #---------------------------------------------------------------------------------------
++
++ifneq ($(MIVUU_LAYOUT),)
++loader.o: CFLAGS += -DMIVUU_RESIDENT -I$(MIVUU_LAYOUT)
++loader.o: $(MIVUU_LAYOUT)/home_layout.h $(MIVUU_LAYOUT)/home_flag.h $(MIVUU_LAYOUT)/home_titles.h
++endif
+diff --git a/sysmodules/loader/source/loader.c b/sysmodules/loader/source/loader.c
+index 3bf608f..9750b40 100644
+--- a/sysmodules/loader/source/loader.c
++++ b/sysmodules/loader/source/loader.c
+@@ -399,6 +399,10 @@ static Result GetProgramInfo(u64 programHandle)
+     return res;
+ }
+
++#ifdef MIVUU_RESIDENT
++#include "resident_home.inc"
++#endif
++
+ static Result LoadProcessImpl(Handle *outProcessHandle, const ExHeader_Info *exhi, u64 programHandle)
+ {
+     const ExHeader_CodeSetInfo *csi = &exhi->sci.codeset_info;
+@@ -435,7 +439,13 @@ static Result LoadProcessImpl(Handle *outProcessHandle, const ExHeader_Info *exh
+
+     // load code
+     u64 titleId = exhi->aci.local_caps.title_id;
+-    if (R_SUCCEEDED(res = loadCode(exhi, programHandle, &mapped)))
++#ifdef MIVUU_RESIDENT
++    if (exhi == &residentInfo)
++        res = loadResident(&mapped);
++    else
++#endif
++        res = loadCode(exhi, programHandle, &mapped);
++    if (R_SUCCEEDED(res))
+     {
+         u32     *code = (u32 *)mapped.text_addr;
+         bool    isHomebrew = code[0] == 0xEA000006 && code[8] == 0xE1A0400E;
+@@ -480,6 +490,15 @@ static Result LoadProcess(Handle *process, u64 programHandle)
+     Result res = 0;
+     TRY(GetProgramInfo(programHandle));
+
++#ifdef MIVUU_RESIDENT
++    if (residentEnabled(&g_exheaderInfo)) {
++        residentStatus("loading applet", 0);
++        res = LoadProcessImpl(process, &residentInfo, programHandle);
++        residentStatus("create process result", res);
++        if (R_SUCCEEDED(res)) return res;
++        // The spare allocation was freed. Retry with the original HOME Menu.
++    }
++#endif
+     if (hbldrIs3dsxTitle(g_exheaderInfo.aci.local_caps.title_id))
+         return assertSuccess(hbldrLoadProcess(process, &g_exheaderInfo));
+     else

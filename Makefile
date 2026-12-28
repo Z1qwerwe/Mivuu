@@ -40,7 +40,7 @@ GRAPHICS	:=	gfx
 #GFXBUILD	:=	$(BUILD)
 ROMFS		:=	romfs
 APP_TITLE	:=	Mivuu
-APP_DESCRIPTION	:=	Launcher fuer den 3DS
+APP_DESCRIPTION := Launcher fuer den 3DS
 APP_AUTHOR	:=	Z1qwer
 APP_ICON	:=	$(TOPDIR)/assets/icon.png
 #GFXBUILD	:=	$(ROMFS)/gfx
@@ -54,6 +54,17 @@ CFLAGS	:=	-g -Wall -O2 -mword-relocations \
 			-ffunction-sections \
 			$(ARCH)
 
+ifneq ($(filter 1,$(RESIDENT) $(HOME_APP)),)
+TARGET := build-home/Mivuu
+BUILD := build-home
+CFLAGS += -DMIVUU_HOME
+endif
+ifeq ($(RESIDENT),1)
+TARGET := MivuuHome
+BUILD := build-resident
+SOURCES += resident
+CFLAGS += -DMIVUU_RESIDENT -I$(TOPDIR)/resident
+endif
 CFLAGS	+=	$(INCLUDE) -D__3DS__
 
 CXXFLAGS	:= $(CFLAGS) -fno-rtti -fno-exceptions -std=gnu++11
@@ -67,7 +78,7 @@ LIBS	:= -lcitro2d -lcitro3d -lmbedtls -lmbedx509 -lmbedcrypto -lctru -lm
 # list of directories containing libraries, this must be the top level containing
 # include and lib
 #---------------------------------------------------------------------------------
-LIBDIRS	:= $(CTRULIB)
+LIBDIRS	:= $(CTRULIB) $(DEVKITPRO)/portlibs/3ds
 
 
 #---------------------------------------------------------------------------------
@@ -86,7 +97,7 @@ export VPATH	:=	$(foreach dir,$(SOURCES),$(CURDIR)/$(dir)) \
 
 export DEPSDIR	:=	$(CURDIR)/$(BUILD)
 
-CFILES		:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.c)))
+CFILES := $(filter-out ui_cloud.c ui_music.c ui_notes.c,$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.c))))
 CPPFILES	:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.cpp)))
 SFILES		:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.s)))
 PICAFILES	:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.v.pica)))
@@ -198,6 +209,9 @@ else
 #---------------------------------------------------------------------------------
 # main targets
 #---------------------------------------------------------------------------------
+ifeq ($(RESIDENT),1)
+all: $(OUTPUT).elf
+endif
 $(OUTPUT).3dsx	:	$(OUTPUT).elf $(_3DSXDEPS)
 
 $(OFILES_SOURCES) : $(HFILES)

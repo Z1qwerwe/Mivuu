@@ -1,3 +1,6 @@
+> **Experimental HOME Menu replacement for New 3DS**
+> The [setup and recovery guide](resident/README.md) covers the optional Mivuu package with a custom Luma build. The regular build and instructions below still use the existing launcher.
+
 <p align="center"><img src="docs/logo.png" width="420" alt="Mivuu"></p>
 
 A custom launcher for modded Old and New Nintendo 3DS consoles (Luma3DS) that takes the place of the HOME Menu.

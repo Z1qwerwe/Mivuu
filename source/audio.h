@@ -19,3 +19,5 @@ int audioOwnEnd(void);                 // 1: Song zu Ende, -1: nicht abspielbar;
 void audioTime(float *now, float *length);
 void audioSeek(float to);
 int audioWave(float *out, int n);      // die naechsten n Werte, mono; liefert die Rate, 0: Stille
+
+void audioTheme(const char *dir);
