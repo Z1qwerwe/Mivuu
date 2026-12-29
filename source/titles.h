@@ -26,3 +26,14 @@ void titlesLoad(const char *cache, void (*progress)(void));
 void cardEmpty(Item *it);
 bool cardLoad(Item *it); // eingesteckte 3DS- oder DS-Karte lesen, darf in jedem Thread laufen
 u8 *exefsRead(const Item *it, const char *section, u32 maxSize, u32 *size);
+
+// A scan owns only newly loaded icons. Existing icons stay with the live grid.
+typedef struct {
+	int *map; // old title index -> compacted index, -1 for removals
+	int kept, added;
+	Item *fresh;
+	u64 *ids[2];
+	u32 count[2];
+} TitleScan;
+bool titlesScan(TitleScan *scan);
+void titlesFinishScan(TitleScan *scan, bool applied);

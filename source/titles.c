@@ -41,12 +41,14 @@ static void utf8(char *dst, size_t cap, const u8 *src, int units)
 	for (char *p = dst; *p; p++) if (*p == '\n' || *p == '\r') *p = ' ';
 }
 
-static bool loadSmdh(Item *it, int lang)
+static bool readSmdh(Item *it, int lang, bool *readable)
 {
 	u32 size;
 	u8 *s = exefsRead(it, "icon", 0x8000, &size);
 	if (!s) return false;
-	bool ok = size >= 0x36C0 && !memcmp(s, "SMDH", 4) && (s[0x2028] & 1); // Bit 0: im HOME-Menue sichtbar
+	bool valid = size >= 0x36C0 && !memcmp(s, "SMDH", 4);
+	if (readable) *readable = valid;
+	bool ok = valid && (s[0x2028] & 1); // Bit 0: im HOME-Menue sichtbar
 	if (ok) {
 		int order[3] = { lang, CFG_LANGUAGE_EN, CFG_LANGUAGE_JP };
 		for (int i = 0; i < 3 && !it->name[0]; i++) {
@@ -99,7 +101,7 @@ bool cardLoad(Item *it)
 	if (R_FAILED(FSUSER_GetCardType(&type))) return false;
 	if (type == CARD_CTR) {
 		u32 n = 0;
-		if (R_FAILED(AM_GetTitleList(&n, MEDIATYPE_GAME_CARD, 1, &it->id)) || !n || !loadSmdh(it, lang)) return false;
+		if (R_FAILED(AM_GetTitleList(&n, MEDIATYPE_GAME_CARD, 1, &it->id)) || !n || !readSmdh(it, lang, NULL)) return false;
 		snprintf(it->dir, sizeof it->dir, "games/%016llX", it->id);
 	} else { // DS-Karten haben keine Title-ID, nur ein Kuerzel aus vier Zeichen
 		static u8 head[0x3B4];
@@ -175,6 +177,8 @@ static void fromKnown(Item *it, const Known *k)
 	if ((it->icon = malloc(k->size * k->size * 2))) memcpy(it->icon, k + 1, k->size * k->size * 2);
 }
 
+#include "title_scan.inc"
+
 void titlesLoad(const char *cache, void (*progress)(void))
 {
 	static const FS_MediaType media[3] = { MEDIATYPE_GAME_CARD, MEDIATYPE_SD, MEDIATYPE_NAND };
@@ -191,7 +195,7 @@ void titlesLoad(const char *cache, void (*progress)(void))
 	items = calloc(total + DOCK + PICTURES + FOLDERS + 2, sizeof *items);
 	if (!items) svcBreak(USERBREAK_PANIC);
 	CacheHead *all = cacheRead(cache, lang);
-	const Known *at = (const Known *)(all + 1);
+	const Known *at = all ? (const Known *)(all + 1) : NULL;
 	for (int m = 1; m < 3; m++) { // die Spielkarte hat ihren eigenen Platz
 		for (u32 i = 0; i < count[m]; i++) {
 			Item *it = &items[gameCount];
@@ -206,7 +210,7 @@ void titlesLoad(const char *cache, void (*progress)(void))
 			if (k) { hits++; ok = true; fromKnown(it, k); }
 			else {
 				if (++fresh % 12 == 0) progress(); // ein paar unsichtbare Systemtitel werden jedes Mal gelesen
-				ok = smdh ? loadSmdh(it, lang) : loadLegacy(it, lang);
+				ok = smdh ? readSmdh(it, lang, NULL) : loadLegacy(it, lang);
 				added += ok;
 			}
 			if (!ok) continue;
@@ -214,7 +218,8 @@ void titlesLoad(const char *cache, void (*progress)(void))
 			snprintf(it->dir, sizeof it->dir, "games/%016llX", it->id);
 			gameCount++;
 		}
-		free(ids[m]);
+		if (count[m]) qsort(ids[m], count[m], sizeof(u64), compareId);
+		rememberIds(m-1, ids[m], count[m]);
 	}
 	FILE *f = !all || added || hits != all->count ? fopen(cache, "wb") : NULL; // etwas installiert oder geloescht
 	if (f) {

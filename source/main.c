@@ -241,10 +241,11 @@ static void loadLayout(void)
 // Zwei Threads mit je einem Auftrag: `job` liest von der SD-Karte, `net` spricht mit SteamGridDB.
 // Der Hauptthread fasst einen Auftrag nur an, wenn sein state != BUSY ist.
 enum { IDLE, BUSY, DONE };
-typedef enum { JOB_TILE, JOB_SCENE, JOB_SOUND, JOB_THEME, JOB_START, JOB_CARD, JOB_LOOK, JOB_SAVE, JOB_ALBUMS, JOB_TRACKS, JOB_ACOVER, JOB_NOTE, JOB_NOTESAVE } JobType;
+typedef enum { JOB_TITLES, JOB_TILE, JOB_SCENE, JOB_SOUND, JOB_THEME, JOB_START, JOB_CARD, JOB_LOOK, JOB_SAVE, JOB_ALBUMS, JOB_TRACKS, JOB_ACOVER, JOB_NOTE, JOB_NOTESAVE } JobType;
 static struct {
 	volatile int state;
 	JobType type;
+	TitleScan scan;
 	int item;
 	void *pixels;              // Kachel oder Hintergrund
 	uint32_t *logo;
@@ -316,13 +317,15 @@ static int thisYear;
 static void *awardsScan(void);
 static bool cardInserted(void) { bool in = false; return R_SUCCEEDED(FSUSER_CardSlotIsInserted(&in)) && in; }
 static volatile bool cardSlot;     // dasselbe, im Hintergrund abgefragt
+static LightLock folderLock = 1;
+static bool foldersDone;
+static u64 nextTitleScan;
 static volatile bool foldersWanted; // erst wenn alles Sichtbare geladen ist
 static volatile bool startNoted;
 static void makeFolders(void) // im Hintergrund, ein Ordner nach dem anderen: Anlegen dauert auf manchen Karten sehr lange
 {
-	static bool done;
-	if (done || !foldersWanted) return;
-	done = true;
+	if (foldersDone || !foldersWanted) return;
+	foldersDone = true;
 	const int n = THEME_ITEM + 1;
 	bool *there = calloc(n, 1);
 	static const char *roots[] = { "games", "system", "widgets", "folders" };
@@ -429,7 +432,8 @@ static void worker(void *arg)
 		if (quitting) return;
 		const Item *it = &items[job.item];
 		snprintf(dir, sizeof dir, ROOT "/%s", it->dir);
-		if (job.type == JOB_TILE) {
+		if (job.type == JOB_TITLES) job.custom = titlesScan(&job.scan);
+		else if (job.type == JOB_TILE) {
 			const bool empty = dirEmpty(job.item, dir);
 			snprintf(base, sizeof base, "%s/name.txt", dir);
 			FILE *f = empty || it->kind == ITEM_FOLDER ? NULL : fopen(base, "r"); // Ordnernamen stehen in layout.txt
@@ -1633,11 +1637,14 @@ static void nextNet(void)
 
 // ---------------------------------------------------------------- Fertige Auftraege uebernehmen
 static void musicDone(void), notesDone(void);
+static void finishTitleScan(void);
+static bool canRefreshTitles(void);
 static void finishJob(void) // laeuft nach C3D_FrameBegin, die GPU ist dann fertig
 {
 	if (job.state != DONE) return;
 	__dmb();
-	if (job.type == JOB_TILE) {
+	if (job.type == JOB_TITLES) finishTitleScan();
+	else if (job.type == JOB_TILE) {
 		Slot *s = &slots[0];
 		for (int i = 0; i < slotCount; i++) {
 			if (!slots[i].loaded) { s = &slots[i]; break; }
@@ -1737,6 +1744,11 @@ static void nextJob(void) // nach Wichtigkeit: Auswahl, Szene oben, Hover-Sound,
 	if (penSaveJob()) return;
 	if (cfg.dark != lookDark && frame >= lookNext) { lookNext = frame + 120; startJob(JOB_LOOK, 0, NULL, 0); return; } // klappt es nicht, spaeter nochmal
 	if (cardTick()) return;
+	if (canRefreshTitles() && osGetTime() >= nextTitleScan) {
+		nextTitleScan = osGetTime() + 3000;
+		startJob(JOB_TITLES, 0, NULL, 0);
+		return;
+	}
 	if (mode == MODE_PICK) { // Vorschau des gewaehlten Bilds oben
 		int t = pick.sel % perPage();
 		if (pick.count && pick.shown != pick.sel && pick.thumb[t].index == pick.sel && pick.thumb[t].state == T_OK) {
@@ -2699,6 +2711,7 @@ static void launchApplet(NS_APPID id)
 #ifdef MIVUU_RESIDENT
     C3D_FrameSync();
     Result rc=residentLaunchApplet(id,NULL,0,0);
+    nextTitleScan = 0;
     hidScanInput();
     if (R_FAILED(rc)) {
         char msg[56];
@@ -4180,6 +4193,8 @@ static void input(void)
 	}
 }
 
+#include "title_refresh.inc"
+
 static void background(unsigned tick) // laeuft alle 300 ms neben der Oberflaeche
 {
 	cardSlot = cardInserted();
@@ -4194,7 +4209,9 @@ static void background(unsigned tick) // laeuft alle 300 ms neben der Oberflaech
 		if (R_SUCCEEDED(PTMU_GetTotalStepCount(&n))) steps = n;
 	}
 	if (!startNoted && (frame >= 60 || launchItem >= 0)) { homeStarted(); trackStart(); startNoted = true; homeOn(); trackState(); } // beide merken sich die Antwort fuer die Einstellungen
+	LightLock_Lock(&folderLock);
 	makeFolders();
+	LightLock_Unlock(&folderLock);
 }
 
 static bool makeTex(C3D_Tex *t, int w, int h, GPU_TEXCOLOR f)
@@ -4414,6 +4431,7 @@ int main(int argc, char **argv)
 
 	dirKnown = calloc(CARD_ITEM + 1, 1);
 	cardSlot = cardIn;
+	nextTitleScan = osGetTime() + 3000;
 	diskStart(background);
 #ifdef MIVUU_RESIDENT
 	residentBoot("workers ready",0);

@@ -24,6 +24,7 @@ static void transfer(HomeAction action, Title title)
 {
     netNote("HOME transfer %d %016llX", action, title.id);
     Result r = residentTransfer(action, title);
+    nextTitleScan = 0;
     netNote("HOME return %08lX LCDs %d", (u32)r,captureReady ? (stereoCapture?3:2) : 0);
     Title now;
     if (residentCurrent(&now)) {
