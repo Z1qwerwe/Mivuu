@@ -10,6 +10,9 @@
 #include <sys/stat.h>
 #include <dirent.h>
 #include "audio.h"
+#ifdef MIVUU_HOME
+#include "home_mode.h"
+#endif
 #include "lang.h"
 #include "awards.h"
 #include "discord.h"
@@ -31,6 +34,9 @@
 #include "sgdb.h"
 #include "titles.h"
 #include "sheet.h"
+#ifdef MIVUU_RESIDENT
+#include "session.h"
+#endif
 
 u32 __stacksize__ = 64 * 1024;
 
@@ -45,13 +51,18 @@ void __syscall_malloc_unlock(struct _reent *r) { RecursiveLock_Unlock(&mallocLoc
 #define CHANNEL_FILE ROOT "/discord-channels.txt"
 #define FRIENDS_FILE ROOT "/friends.txt"
 #define SETTINGS_FILE ROOT "/settings.txt"
+#include "local_themes.h"
 #define DOCK_Y 193
 #define ROW_Y 45           // obere Kante der ersten Kachelreihe
 #define TILE_PX 64
 #define PITCH 71
 #define WIDE 135
 #define GRID_X 22
+#ifdef MIVUU_RESIDENT
+#define SLOTS 32
+#else
 #define SLOTS 72           // Kachel-Texturen im Speicher, 80 KB pro Stueck
+#endif
 #define HOVER_DELAY 22     // Frames bis zum Hover-Sound
 #define SCENE_DELAY 7
 #define HOLD_FRAMES 24     // so lange halten, bis sich eine Kachel loest
@@ -230,10 +241,14 @@ static void loadLayout(void)
 // Zwei Threads mit je einem Auftrag: `job` liest von der SD-Karte, `net` spricht mit SteamGridDB.
 // Der Hauptthread fasst einen Auftrag nur an, wenn sein state != BUSY ist.
 enum { IDLE, BUSY, DONE };
-typedef enum { JOB_TILE, JOB_SCENE, JOB_SOUND, JOB_THEME, JOB_START, JOB_CARD, JOB_LOOK, JOB_SAVE, JOB_ALBUMS, JOB_TRACKS, JOB_ACOVER, JOB_NOTE, JOB_NOTESAVE } JobType;
+typedef enum { JOB_TITLES, JOB_TILE, JOB_SCENE, JOB_SOUND, JOB_THEME, JOB_START, JOB_CARD, JOB_LOOK, JOB_SAVE, JOB_ALBUMS, JOB_TRACKS, JOB_ACOVER, JOB_NOTE, JOB_NOTESAVE } JobType;
 static struct {
 	volatile int state;
 	JobType type;
+	TitleScan scan;
+	u32 checkEpoch;
+	bool metadataChanged;
+	Item installed;
 	int item;
 	void *pixels;              // Kachel oder Hintergrund
 	uint32_t *logo;
@@ -305,13 +320,16 @@ static int thisYear;
 static void *awardsScan(void);
 static bool cardInserted(void) { bool in = false; return R_SUCCEEDED(FSUSER_CardSlotIsInserted(&in)) && in; }
 static volatile bool cardSlot;     // dasselbe, im Hintergrund abgefragt
+static LightLock folderLock = 1;
+static bool foldersDone;
+static u64 nextTitleScan;
+static u32 titleEpoch = 1;
 static volatile bool foldersWanted; // erst wenn alles Sichtbare geladen ist
 static volatile bool startNoted;
 static void makeFolders(void) // im Hintergrund, ein Ordner nach dem anderen: Anlegen dauert auf manchen Karten sehr lange
 {
-	static bool done;
-	if (done || !foldersWanted) return;
-	done = true;
+	if (foldersDone || !foldersWanted) return;
+	foldersDone = true;
 	const int n = THEME_ITEM + 1;
 	bool *there = calloc(n, 1);
 	static const char *roots[] = { "games", "system", "widgets", "folders" };
@@ -378,6 +396,12 @@ static void loadScene(const Item *it, const char *dir)
 	}
 	snprintf(base, sizeof base, "%s/logo", dir);
 	if (!empty || job.preview) job.logo = logoFromImage(job.preview && job.previewKind == ART_LOGO ? prev : (ImageSrc){ base });
+	if (!job.logo && it->kind == ITEM_TITLE && (it->id >> 32) == 0x00040000) {
+		u32 size;
+		u8 *banner = exefsRead(it, "banner", 2 * 1024 * 1024, &size);
+		if (banner) job.logo = logoFromBanner(banner, size);
+		free(banner);
+	}
 }
 
 // Hell oder Dunkel: laedt im Hintergrund, getauscht wird zwischen zwei Bildern.
@@ -418,7 +442,8 @@ static void worker(void *arg)
 		if (quitting) return;
 		const Item *it = &items[job.item];
 		snprintf(dir, sizeof dir, ROOT "/%s", it->dir);
-		if (job.type == JOB_TILE) {
+		if (job.type == JOB_TITLES) job.custom = titlesScan(&job.scan);
+		else if (job.type == JOB_TILE) {
 			const bool empty = dirEmpty(job.item, dir);
 			snprintf(base, sizeof base, "%s/name.txt", dir);
 			FILE *f = empty || it->kind == ITEM_FOLDER ? NULL : fopen(base, "r"); // Ordnernamen stehen in layout.txt
@@ -426,12 +451,23 @@ static void worker(void *arg)
 				if (fgets(job.name, sizeof job.name, f)) job.name[strcspn(job.name, "\r\n")] = 0;
 				fclose(f);
 			}
+			if (job.checkEpoch && titleReadInstalled(it, &job.installed)) {
+				const Item *fresh = &job.installed;
+				job.metadataChanged = !it->icon || it->iconSize != fresh->iconSize ||
+					memcmp(it->icon, fresh->icon, fresh->iconSize * fresh->iconSize * 2) ||
+					strcmp(it->publisher, fresh->publisher) || (!job.name[0] && strcmp(it->name, fresh->name));
+				if (job.metadataChanged) {
+					// The boot cache stores raw metadata. Rebuild it next boot.
+					remove(ROOT "/spiele.bin");
+				}
+				it = fresh;
+			}
 			snprintf(base, sizeof base, "%s/cover", dir);
 			if (!empty) job.pixels = tileFromImage((ImageSrc){ base }, it->wide);
 			job.custom = job.pixels != NULL;
 			if (!job.pixels && it->icon) job.pixels = tileFromIcon(it->icon, it->iconSize);
 		} else if (job.type == JOB_SCENE) loadScene(it, dir);
-		else if (job.type == JOB_THEME) job.pixels = heroFromImage((ImageSrc){ ROOT "/theme/hero" });
+		else if (job.type == JOB_THEME) job.pixels = job.base[0] ? loadThemePair(job.base) : heroFromImage((ImageSrc){ ROOT "/theme/hero" });
 		else if (job.type == JOB_SOUND) {
 			snprintf(base, sizeof base, "%s/hover", dir);
 			if ((dirEmpty(job.item, dir) || !pcmFromFile(base, &job.pcm)) && it->kind == ITEM_TITLE) {
@@ -491,6 +527,7 @@ static void startJob(JobType type, int item, u8 *data, size_t len) // data gehoe
 	job.preview = data;
 	job.previewLen = len;
 	if (type == JOB_SAVE) strcpy(job.base, saveBase);
+    if (type==JOB_THEME && cfg.theme==THEME_LOCAL) strcpy(job.base,themeDir);
 	job.item = item;
 	fireJob();
 }
@@ -817,7 +854,9 @@ static struct {
 } juxt;
 static bool playKnown;
 static char searchTerm[40];
+#ifndef MIVUU_RESIDENT
 static const char *runNext;        // .3dsx, die nach dem Beenden startet
+#endif
 static bool leave;
 static const char *self;           // Pfad der laufenden .3dsx
 static void juxtShow(int i);
@@ -834,7 +873,12 @@ static const struct { const char *name; u8 c[4][3]; } themes[] = { // Ecken: obe
 	{ "Zitrone", { { 255, 240, 140 }, { 235, 250, 150 }, { 255, 220, 140 }, { 190, 240, 160 } } } };
 #define THEME_COUNT (int)(sizeof themes / sizeof *themes)
 static bool wantTheme, themeReady;
-static C3D_Tex themeTex;
+static C3D_Tex themeTex, themeBottom;
+static void useThemeMusic(void)
+{
+    int i=themeIndex();
+    audioTheme(cfg.theme==THEME_LOCAL && i>=0 && localThemes[i].music && themeMusic ? themeDir : "");
+}
 static u64 miiNext, pollNext;
 static Mode mode;
 static int sel;                    // 0..cellCount-1: Kachel, danach das Dock
@@ -1090,13 +1134,22 @@ static void saveLast(int i)
 }
 
 static void ownOrder(void) { if (cfg.sorted) { cfg.sorted = 0; saveSettings(); } } // von Hand verschoben: das ist jetzt die eigene Reihenfolge
+// The public source predates the v5 SD release. Keep settings owned by
+// newer launchers intact, including their theme ID while we show a fallback.
+static char extraSettings[8192];
+static size_t extraSize;
+static bool settingsReadError;
+static int newerTheme;
 static void saveSettings(void)
 {
+    if (settingsReadError) return;
 	DiskFile d;
 	FILE *f = diskBegin(&d);
 	if (!f) return;
 	fprintf(f, "dark=%d\ntheme=%d\nsorted=%d\nrows=%d\nanimated=%d\ncard=%d\nquiet=%d\nlang=%d\nonline=%d\nhideCountry=%d\ncardNote=%d\nnoteSent=%d\ncardName=%s\nchannel=%s\nlastMsg=%s\n",
-		cfg.dark, cfg.theme, cfg.sorted, cfg.rows, cfg.animated, cfg.card, cfg.quiet, cfg.lang, cfg.online, cfg.hideCountry, cfg.cardNote, cfg.noteSent, cfg.cardName, cfg.channel, cfg.lastMsg);
+		cfg.dark, newerTheme ? newerTheme : cfg.theme, cfg.sorted, cfg.rows, cfg.animated, cfg.card, cfg.quiet, cfg.lang, cfg.online, cfg.hideCountry, cfg.cardNote, cfg.noteSent, cfg.cardName, cfg.channel, cfg.lastMsg);
+	fprintf(f,"themeMusic=%d\nthemeDir=%s\n",themeMusic,themeDir);
+    if (extraSize) fwrite(extraSettings,1,extraSize,f);
 	diskEnd(&d, SETTINGS_FILE);
 }
 
@@ -1104,33 +1157,57 @@ static void toggleMusic(void) { cfg.quiet = !audioPaused(); audioPause(cfg.quiet
 
 static bool loadSettings(void) // false: erster Start
 {
-	char line[128];
+    char *line=NULL;
+    size_t cap=0;
+    ssize_t length;
+    extraSize=0;
+    settingsReadError=false;
+    newerTheme=0;
 	diskRescue(SETTINGS_FILE);
 	FILE *f = fopen(SETTINGS_FILE, "r");
 	if (!f) return false;
-	while (fgets(line, sizeof line, f)) {
-		line[strcspn(line, "\r\n")] = 0;
+	while ((length=__getline(&line,&cap,f))>=0) {
+        size_t end=strcspn(line,"\r\n");
+        char ending=line[end];
+        line[end]=0;
 		char *v = strchr(line, '=');
 		if (!v) continue;
 		*v++ = 0;
 		if (!strcmp(line, "dark")) cfg.dark = atoi(v);
-		if (!strcmp(line, "sorted")) cfg.sorted = atoi(v);
-		if (!strcmp(line, "rows") && atoi(v) >= 1 && atoi(v) <= 4) cfg.rows = atoi(v);
-		if (!strcmp(line, "animated")) cfg.animated = atoi(v);
-		if (!strcmp(line, "card")) cfg.card = atoi(v);
-		if (!strcmp(line, "quiet")) cfg.quiet = atoi(v);
-		if (!strcmp(line, "lang")) cfg.lang = atoi(v);
-		if (!strcmp(line, "online")) cfg.online = atoi(v);
-		if (!strcmp(line, "cardNote")) cfg.cardNote = atoi(v);
-		if (!strcmp(line, "noteSent")) cfg.noteSent = atoi(v);
-		if (!strcmp(line, "hideCountry")) cfg.hideCountry = atoi(v);
-		if (!strcmp(line, "cardName")) snprintf(cfg.cardName, sizeof cfg.cardName, "%s", v);
-		if (!strcmp(line, "theme")) cfg.theme = atoi(v);
-		if (!strcmp(line, "channel")) snprintf(cfg.channel, sizeof cfg.channel, "%s", v);
-		if (!strcmp(line, "lastMsg")) snprintf(cfg.lastMsg, sizeof cfg.lastMsg, "%s", v);
-	}
-	fclose(f);
-	if (cfg.theme != THEME_OWN && (cfg.theme < 0 || cfg.theme >= THEME_COUNT)) cfg.theme = 0;
+		else if (!strcmp(line, "sorted")) cfg.sorted = atoi(v);
+		else if (!strcmp(line, "rows")) { if (atoi(v)>=1 && atoi(v)<=4) cfg.rows=atoi(v); }
+		else if (!strcmp(line, "animated")) cfg.animated = atoi(v);
+		else if (!strcmp(line, "card")) cfg.card = atoi(v);
+		else if (!strcmp(line, "quiet")) cfg.quiet = atoi(v);
+		else if (!strcmp(line, "lang")) cfg.lang = atoi(v);
+		else if (!strcmp(line, "online")) cfg.online = atoi(v);
+		else if (!strcmp(line, "cardNote")) cfg.cardNote = atoi(v);
+		else if (!strcmp(line, "noteSent")) cfg.noteSent = atoi(v);
+		else if (!strcmp(line, "hideCountry")) cfg.hideCountry = atoi(v);
+		else if (!strcmp(line, "cardName")) snprintf(cfg.cardName, sizeof cfg.cardName, "%s", v);
+		else if (!strcmp(line, "theme")) cfg.theme = atoi(v);
+        else if (!strcmp(line,"themeMusic")) themeMusic=atoi(v)!=0;
+        else if (!strcmp(line,"themeDir")) { if (safeThemeDir(v)) strcpy(themeDir,v); }
+		else if (!strcmp(line, "channel")) snprintf(cfg.channel, sizeof cfg.channel, "%s", v);
+		else if (!strcmp(line, "lastMsg")) snprintf(cfg.lastMsg, sizeof cfg.lastMsg, "%s", v);
+        else {
+            v[-1]='=';
+            line[end]=ending;
+            if ((size_t)length>sizeof extraSettings-extraSize) settingsReadError=true;
+            else {
+                memcpy(extraSettings+extraSize,line,length);
+                extraSize+=length;
+            }
+        }
+    }
+    if (!feof(f) || ferror(f)) settingsReadError=true;
+    free(line);
+    fclose(f);
+	scanThemes();
+    if (!(cfg.theme==THEME_LOCAL && themeIndex()>=0) && cfg.theme != THEME_OWN && (cfg.theme < 0 || cfg.theme >= THEME_COUNT)) {
+        if (cfg.theme>0) newerTheme=cfg.theme;
+        cfg.theme=0;
+    }
 	return true;
 }
 
@@ -1350,7 +1427,7 @@ static void takeImage(void)
 		say(T("Gespeichert!"));
 		audioTick(true);
 		closePicker();
-		if (pick.item == THEME_ITEM) { cfg.theme = THEME_OWN; saveSettings(); if (setup) setupShow(6); }
+		if (pick.item == THEME_ITEM) { newerTheme = 0; cfg.theme = THEME_OWN; useThemeMusic(); saveSettings(); if (setup) setupShow(6); }
 		return;
 	}
 }
@@ -1531,7 +1608,9 @@ static void nextNet(void)
 		}
 	if (mode != MODE_PICK) {
 		if (!miiReady && frame > 90 && now >= miiNext) { startNet(NET_MII); return; }
+#ifndef MIVUU_HOME
 		if (!setup && frame > 150 && now >= up.next && up.state < U_LOAD) { startNet(NET_CHECK); return; }
+#endif
 		if (!setup && hasCell(CELL_JUXT, -1)) {
 			if (now >= juxt.next && (!juxt.n || juxt.cur == juxt.n - 1)) { startNet(NET_JUXT); return; }
 			for (int k = 0; k < 2 && juxt.n; k++) { // das Mii dieses und des naechsten Posts
@@ -1579,15 +1658,34 @@ static void nextNet(void)
 
 // ---------------------------------------------------------------- Fertige Auftraege uebernehmen
 static void musicDone(void), notesDone(void);
+static void finishTitleScan(void);
+static bool canRefreshTitles(void);
 static void finishJob(void) // laeuft nach C3D_FrameBegin, die GPU ist dann fertig
 {
 	if (job.state != DONE) return;
 	__dmb();
-	if (job.type == JOB_TILE) {
+	if (job.type == JOB_TITLES) finishTitleScan();
+	else if (job.type == JOB_TILE) {
 		Slot *s = &slots[0];
 		for (int i = 0; i < slotCount; i++) {
 			if (!slots[i].loaded) { s = &slots[i]; break; }
 			if (slots[i].used < s->used) s = &slots[i];
+		}
+		if (job.checkEpoch) {
+			Item *item = &items[job.item];
+			bool valid = job.installed.icon != NULL;
+			bool reloadScene = job.metadataChanged || item->checkedEpoch != job.checkEpoch;
+			if (valid) {
+				free(item->icon);
+				*item = job.installed;
+				job.installed.icon = NULL;
+			}
+			if (valid && reloadScene) {
+				for (int i = 0; i < 2; i++) if (scenes[i].item == job.item) scenes[i].item = -1;
+				if (job.item == focusItem()) sceneAsked = false;
+			}
+			item->checkedEpoch = job.checkEpoch;
+			item->checkAfter = osGetTime() + (valid ? 60000 : 3000);
 		}
 		if (job.name[0]) strcpy(items[job.item].name, job.name);
 		if (!s->loaded || s->item != job.item) s->born = frame;
@@ -1617,7 +1715,13 @@ static void finishJob(void) // laeuft nach C3D_FrameBegin, die GPU ist dann fert
 			s->lh = job.logo[LOGO_W * LOGO_H + 1];
 		}
 	} else if (job.type == JOB_THEME) {
-		if ((themeReady = job.pixels != NULL)) {
+		bool local=cfg.theme==THEME_LOCAL;
+        if (local==!!job.base[0] && (!local || !strcmp(job.base,themeDir)) &&
+            (themeReady = job.pixels != NULL)) {
+            if (local) {
+                memcpy(themeBottom.data,(u8*)job.pixels+HERO_TW*HERO_TH*2,HERO_TW*HERO_TH*2);
+                C3D_TexFlush(&themeBottom);
+            }
 			memcpy(themeTex.data, job.pixels, HERO_TW * HERO_TH * 2);
 			C3D_TexFlush(&themeTex);
 		}
@@ -1661,8 +1765,15 @@ static bool musicJob(void), notesJob(void), penSaveJob(void);
 static int yearItem(void);
 static bool wantTile(int i)
 {
-	if (i < 0 || items[i].kind == ITEM_CARD || findSlot(i)) return false;
-	startJob(JOB_TILE, i, NULL, 0);
+	if (i < 0 || items[i].kind == ITEM_CARD) return false;
+	// Validate visible titles first, including folder previews. Same-ID CIA
+	// replacements can leave AM's entire title list unchanged.
+	bool check = i < gameCount && (items[i].checkedEpoch != titleEpoch || osGetTime() >= items[i].checkAfter);
+	if (findSlot(i) && !check) return false;
+	prepJob(JOB_TILE);
+	job.item = i;
+	job.checkEpoch = check ? titleEpoch : 0;
+	fireJob();
 	return true;
 }
 
@@ -1677,6 +1788,11 @@ static void nextJob(void) // nach Wichtigkeit: Auswahl, Szene oben, Hover-Sound,
 	if (penSaveJob()) return;
 	if (cfg.dark != lookDark && frame >= lookNext) { lookNext = frame + 120; startJob(JOB_LOOK, 0, NULL, 0); return; } // klappt es nicht, spaeter nochmal
 	if (cardTick()) return;
+	if (canRefreshTitles() && osGetTime() >= nextTitleScan) {
+		nextTitleScan = osGetTime() + 3000;
+		startJob(JOB_TITLES, 0, NULL, 0);
+		return;
+	}
 	if (mode == MODE_PICK) { // Vorschau des gewaehlten Bilds oben
 		int t = pick.sel % perPage();
 		if (pick.count && pick.shown != pick.sel && pick.thumb[t].index == pick.sel && pick.thumb[t].state == T_OK) {
@@ -1892,14 +2008,21 @@ static void art(int i, float cx, float cy, float size, bool big, float alpha)
 }
 
 // Hintergrund beider Screens: Grundmuster plus Theme (Farbverlauf oder eigenes Bild)
-static void backdrop(float w)
+static void drawBackdrop(float w, float opacity)
 {
-	C2D_DrawImageAt(C2D_SpriteSheetGetImage(w > 320 ? topBg : bottomBg, 0), 0, 0, 0, NULL, 1, 1);
-	if (cfg.theme == THEME_OWN && themeReady) {
+	image(C2D_SpriteSheetGetImage(w > 320 ? topBg : bottomBg, 0), 0, 0, 1, opacity);
+	if (cfg.theme==THEME_LOCAL && themeReady) {
+        int i=themeIndex();
+        int width=i<0 ? (int)w : localThemes[i].width[w<=320];
+        float x=width>w && width<=512 ? (width-w)/2 : 0;
+        Tex3DS_SubTexture sub={w,240,x/512,1,(x+w)/512,1-240.0f/256};
+        image((C2D_Image){w>320?&themeTex:&themeBottom,&sub},0,0,1,opacity);
+        C2D_DrawRectSolid(0,0,0,w,240,lookDark?C2D_Color32(12,14,22,78*opacity):C2D_Color32(255,255,255,42*opacity));
+    } else if (cfg.theme == THEME_OWN && themeReady) {
 		const float x = (HERO_W - w) / 2;
 		const Tex3DS_SubTexture sub = { w, HERO_H, x / HERO_TW, 1, (x + w) / HERO_TW, 1 - (float)HERO_H / HERO_TH };
-		image((C2D_Image){ &themeTex, &sub }, 0, 0, 1, 0.8f);
-		C2D_DrawRectSolid(0, 0, 0, w, 240, lookDark ? C2D_Color32(20, 20, 32, 110) : C2D_Color32(255, 255, 255, 80));
+		image((C2D_Image){ &themeTex, &sub }, 0, 0, 1, 0.8f * opacity);
+		C2D_DrawRectSolid(0, 0, 0, w, 240, lookDark ? C2D_Color32(20, 20, 32, 110 * opacity) : C2D_Color32(255, 255, 255, 80 * opacity));
 		if (w <= 320) {
 			C2D_DrawRectSolid(0, 0, 0, w, 34, lookDark ? C2D_Color32(30, 30, 42, 190) : C2D_Color32(248, 247, 253, 205));
 			const u32 clear = lookDark ? C2D_Color32(30, 30, 42, 0) : C2D_Color32(248, 247, 253, 0), full = lookDark ? C2D_Color32(30, 30, 42, 210) : C2D_Color32(248, 247, 253, 215);
@@ -1908,10 +2031,12 @@ static void backdrop(float w)
 		}
 	} else if (cfg.theme > 0 && cfg.theme < THEME_COUNT) {
 		u32 c[4];
-		for (int i = 0; i < 4; i++) c[i] = C2D_Color32(themes[cfg.theme].c[i][0], themes[cfg.theme].c[i][1], themes[cfg.theme].c[i][2], lookDark ? 62 : 128);
+		for (int i = 0; i < 4; i++) c[i] = C2D_Color32(themes[cfg.theme].c[i][0], themes[cfg.theme].c[i][1], themes[cfg.theme].c[i][2], (lookDark ? 62 : 128) * opacity);
 		C2D_DrawRectangle(0, 0, 0, w, 240, c[0], c[1], c[2], c[3]);
 	}
 }
+
+static void backdrop(float w) { drawBackdrop(w, 1); }
 
 static void panel(float left, float right) // runde Kappen links und rechts, dazwischen gestreckte Mitte
 {
@@ -2054,8 +2179,18 @@ static void drawToast(bool first)
 	}
 }
 
+#ifdef MIVUU_RESIDENT
+#include "../resident/boot.h"
+#include "../resident/motion.inc"
+#include "../resident/grid.inc"
+#include "../resident/power.inc"
+#endif
+
 static void drawTop(bool first) // first: linkes Auge, nur da laufen die Animationen weiter
 {
+#ifdef MIVUU_RESIDENT
+	if (powerVisible && powerFrame==POWER_FRAMES) return;
+#endif
 	const Scene *s = &scenes[cur];
 	char buf[64];
 	int focus = mode == MODE_PICK ? pick.item : focusItem();
@@ -2157,6 +2292,13 @@ static void drawTop(bool first) // first: linkes Auge, nur da laufen die Animati
 	} else headline(T("Willkommen"), 104);
 
 	layer(1);
+#ifdef MIVUU_RESIDENT
+	if (session.paused.id && (mode == MODE_GRID || mode == MODE_MENU)) {
+		sprite(sheet_trackpill_idx, 93, 20, 1, 1);
+		sprite(sheet_pause_idx, 23, 20, 1, 1);
+		text(pausedName(), 34, 20, SMALL, 136, 0, INK);
+	} else
+#endif
 	if (track && kind != CELL_MUSIC && mode != MODE_CHAT) {
 		sprite(sheet_trackpill_idx, 93, 20, 1, 1);
 		sprite(audioPaused() ? sheet_pause_idx : sheet_play_idx, 23, 20, 1, 1);
@@ -2345,7 +2487,7 @@ static void drawGrid(void)
 }
 
 // Menue
-typedef enum { ACT_COVER, ACT_HERO, ACT_LOGO, ACT_MOVE, ACT_RESET, ACT_REMOVE, ACT_ADD, ACT_NEW, ACT_FOLDER, ACT_OUT, ACT_RENAME, ACT_SYMBOL, ACT_NEWFOLDER, ACT_SETTINGS, ACT_AWARDS, ACT_NOTES } Action;
+typedef enum { ACT_COVER, ACT_HERO, ACT_LOGO, ACT_MOVE, ACT_RESET, ACT_REMOVE, ACT_ADD, ACT_NEW, ACT_FOLDER, ACT_OUT, ACT_RENAME, ACT_SYMBOL, ACT_NEWFOLDER, ACT_SETTINGS, ACT_AWARDS, ACT_NOTES, ACT_SWITCH } Action;
 static struct { int n, sel; float open; struct { const char *label; Action act; int arg; } e[12]; } menu;
 
 static void entry(const char *label, Action act, int arg)
@@ -2356,6 +2498,44 @@ static void entry(const char *label, Action act, int arg)
 }
 
 static void startMenu(void) { menu.n = menu.sel = 0; menu.open = 0; mode = MODE_MENU; audioTick(false); }
+
+#ifdef MIVUU_RESIDENT
+static void switchMenu(void)
+{
+	startMenu();
+	entry(T("Abbrechen"), ACT_SWITCH, 0);
+	entry(T("Wechseln"), ACT_SWITCH, 1);
+	menu.sel = 1;
+}
+
+// Center the verb and title as one line, including when a title is ellipsized.
+static void switchLine(const char *verb, const char *name, float cy)
+{
+	const float label = fit(verb, SMALL, 80, zoom)->w;
+	const float room = 204 - label - 5;
+	const float width = fit(name, SMALL, room, zoom)->w;
+	const float x = 160 - (label + 5 + width) / 2;
+	text(verb, x, cy, SMALL, 80, 0, SOFT);
+	text(name, x + label + 5, cy, SMALL, room, 0, INK);
+}
+
+static void switchHeading(float y)
+{
+	text(T("Spiel wechseln?"), 160, y + 8, NORMAL, 208, 1, INK);
+	switchLine(T("Schließen"), pausedName(), y + 32);
+	switchLine(T("Öffnen"), items[pendingItem].name, y + 49);
+	text(T("Ungespeichertes geht verloren."), 160, y + 72, SMALL, 210, 1, INK);
+	C2D_DrawRectSolid(64, y + 87, 0, 192, 1, (SOFT & 0x00ffffff) | 0x50000000);
+}
+#endif
+
+static void dismissMenu(void)
+{
+#ifdef MIVUU_RESIDENT
+	if (session.prompt) finishSwitch(false);
+#endif
+	mode = MODE_GRID;
+}
 
 static void openMenu(void)
 {
@@ -2395,7 +2575,40 @@ static void openWidgetMenu(void)
 }
 
 static int menuStep(void) { return menu.n > 8 ? 212 / menu.n : 26; } // viele Zeilen passen nur enger
-static float menuTop(void) { return 120 - menu.n * menuStep() / 2.0f; }
+#ifdef MIVUU_RESIDENT
+enum { SWITCH_HEADER = 96, SWITCH_BUTTON_H = 30, SWITCH_BUTTON_W = 102 };
+static float switchCenter(int i) { return i ? 215 : 105; }
+static int switchHit(touchPosition t)
+{
+	if (abs((int)t.py - (120 + SWITCH_HEADER / 2)) >= SWITCH_BUTTON_H / 2) return -1;
+	for (int i = 0; i < 2; i++)
+		if (fabsf(t.px - switchCenter(i)) < SWITCH_BUTTON_W / 2) return i;
+	return -1;
+}
+
+static void drawSwitch(float y)
+{
+	switchHeading(y);
+	const float cy = y + SWITCH_HEADER + SWITCH_BUTTON_H / 2;
+	for (int i = 0; i < 2; i++) {
+		const float cx = switchCenter(i);
+		C2D_Image row = C2D_SpriteSheetGetImage(sheet, i == menu.sel ? sheet_rowsel_idx : sheet_row_idx);
+		// Retain the theme's row padding and shadow around the 284 x 30 face.
+		const float scale = SWITCH_BUTTON_W / 284.0f;
+		C2D_DrawImageAt(row, cx - 150 * scale, cy - 20, 0, NULL, scale, 1);
+		text(menu.e[i].label, cx, cy, NORMAL, SWITCH_BUTTON_W - 8, 1, INK);
+	}
+}
+#endif
+
+static int menuHeight(void)
+{
+#ifdef MIVUU_RESIDENT
+	if (session.prompt) return SWITCH_HEADER + SWITCH_BUTTON_H;
+#endif
+	return menu.n * menuStep();
+}
+static float menuTop(void) { return 120 - menuHeight() / 2.0f; }
 
 static void drawMenu(void)
 {
@@ -2403,10 +2616,13 @@ static void drawMenu(void)
 	const float z = 0.8f + 0.2f * easeBack(menu.open);
 	C2D_ViewTranslate(160 - 160 * z, 120 - 120 * z);
 	C2D_ViewScale(z, z);
-	float y = menuTop(), body = menu.n * menuStep() - 28;
+	float y = menuTop(), body = menuHeight() - 28;
 	C2D_DrawImageAt(C2D_SpriteSheetGetImage(sheet, sheet_menuT_idx), 30, y - 26, 0, NULL, 1, 1);
 	C2D_DrawImageAt(C2D_SpriteSheetGetImage(sheet, sheet_menuM_idx), 30, y + 14, 0, NULL, 1, body / 8);
 	C2D_DrawImageAt(C2D_SpriteSheetGetImage(sheet, sheet_menuB_idx), 30, y + 14 + body, 0, NULL, 1, 1);
+#ifdef MIVUU_RESIDENT
+	if (session.prompt) { drawSwitch(y); C2D_ViewReset(); return; }
+#endif
 	for (int i = 0; i < menu.n; i++) {
 		float cy = y + (i + 0.5f) * menuStep();
 		if (i == menu.sel) sprite(sheet_hilite_idx, 160, cy, 1, 1);
@@ -2481,6 +2697,9 @@ static void drawPicker(void)
 
 static void drawBottom(void)
 {
+#ifdef MIVUU_RESIDENT
+	if (powerVisible && powerFrame==POWER_FRAMES) return;
+#endif
 	static int was, wasMode, wasView, dir = 1;
 	static float in = 1, dim;
 	const int full = mode >= MODE_PICK ? mode : MODE_GRID, now = full * 100 + (mode == MODE_LIST ? page.id + 1 : 0) + view * 1000;
@@ -2522,6 +2741,9 @@ static void blankScreen(bool name)
 		C2D_SceneBegin(to);
 		backdrop(i ? 320 : 400);
 		if (!i && name) text("Mivuu", 200, 112, TITLE, 380, 1, INK);
+#ifdef MIVUU_RESIDENT
+		if (i && name) text(T("Lädt ..."), 160, 120, NORMAL, 280, 1, INK);
+#endif
 	}
 	C3D_FrameEnd(0);
 }
@@ -2530,7 +2752,20 @@ static void loadingScreen(void) { blankScreen(true); } // nur beim allerersten S
 // ---------------------------------------------------------------- Eingabe
 static void launchApplet(NS_APPID id)
 {
+#ifdef MIVUU_RESIDENT
+    C3D_FrameSync();
+    Result rc=residentLaunchApplet(id,NULL,0,0);
+    nextTitleScan = 0;
+    titleEpoch++;
+    hidScanInput();
+    if (R_FAILED(rc)) {
+        char msg[56];
+        snprintf(msg,sizeof msg,"System applet failed (%08lX)",(u32)rc);
+        say(msg);
+    }
+#else
 	aptLaunchSystemApplet(id, NULL, 0, 0);
+#endif
 	hoverTime = 0;
 }
 
@@ -2758,13 +2993,19 @@ static void fillPage(void)
 		if (up.found.tag[0]) { snprintf(a, sizeof a, T("Mivuu %s ist da!"), up.found.tag); row(a, T("Antippen zum Aktualisieren"), 11); }
 		row(cfg.dark ? T("Dark Mode ist an") : T("Light Mode ist an"), T("Antippen zum Umschalten"), 0);
 		row(T("Sprache"), english ? "English" : "Deutsch", 10);
-		row("Theme", cfg.theme == THEME_OWN ? T("Eigenes Bild") : T(themes[cfg.theme].name), 1);
+		row("Theme", cfg.theme==THEME_LOCAL ? localThemes[themeIndex()].name : cfg.theme == THEME_OWN ? T("Eigenes Bild") : T(themes[cfg.theme].name), 1);
+#ifdef MIVUU_HOME
+		{ HomeMode home = homeModeRead(HOME_FLAG);
+		  row(english ? "HOME Menu" : "HOME-Menü", home == HOME_UNKNOWN ? (english ? "Check SD card" : "SD-Karte prüfen") :
+		      home == HOME_MIVUU ? "Mivuu" : "Nintendo HOME", 8); }
+#else
+		row(T("Autostart und HOME-Taste"), homeOn() ? T("An") : T("Aus"), 8);
+#endif
 		row(T("Alle Bilder holen"), net.state == BUSY && net.type == NET_AUTO ? T("Läuft, antippen zum Stoppen") : T("Cover, Hintergründe und Logos"), 2);
 		row(T("Discord-Kanal"), dcFind(cfg.channel) >= 0 ? dcChannels[dcFind(cfg.channel)].name : T("Noch keiner gewählt"), 3);
 		row(T("Mii auswählen"), miiInfo, 4);
 		row(T("SteamGridDB-Key"), sgdbKey[0] ? T("Gespeichert") : T("Fehlt"), 5);
 		row(dcLoggedIn() ? T("Von Discord abmelden") : T("Bei Discord anmelden"), dcLoggedIn() ? dc.name : NULL, 6);
-		row(T("Autostart und HOME-Taste"), homeOn() ? T("An") : T("Aus"), 8);
 		{ static const char *track[] = { "Modul fehlt, siehe README", "Antippen zum Einschalten", "Aus, antippen zum Einschalten", "Läuft noch nicht, 3DS neu starten", "An" };
 		row(T("Erfolge in Spielen"), T(track[trackState()]), 9); }
 		row(T("Carduu und Pulsuu"), cloudOn() ? T("An") : T("Aus"), 12);
@@ -2810,8 +3051,10 @@ static void fillPage(void)
 		row(T("Jahresrückblick"), playKnown ? NULL : T("Kein Spielverlauf"), 3);
 		row(T("Sortieren und suchen"), NULL, 4);
 		row("Carduu", T("Karten anderer Spieler"), 7);
+#ifndef MIVUU_RESIDENT
 		row("Homebrew Launcher", NULL, 5);
 		row(T("Zum HOME-Menü"), T("Mivuu beenden"), 6);
+#endif
 		break; }
 	case PAGE_SORT:
 		row(T("Spiel suchen"), T("Geht auch mit SELECT"), 9);
@@ -2842,13 +3085,25 @@ static void fillPage(void)
 		if (y->mostItem >= 0) row(T("Am öftesten gestartet"), yearName(y->mostItem), 3);
 		for (int i = 1; i < PLAY_TOP && y->top[i] >= 0; i++) { snprintf(t, sizeof t, T("Platz %d"), i + 1); row(t, yearName(y->top[i]), 10 + i); }
 		break; }
+#ifdef MIVUU_HOME
+	case PAGE_HOME: {
+		HomeMode home = homeModeRead(HOME_FLAG);
+		const char *selected = english ? "Selected" : "Ausgewählt";
+		row("Nintendo HOME", home == HOME_NINTENDO ? selected : NULL, HOME_NINTENDO);
+		row("Mivuu", home == HOME_MIVUU ? selected : NULL, HOME_MIVUU);
+		if (home != HOME_UNKNOWN) page.sel = home;
+		break; }
+#else
 	case PAGE_HOME:
 		if (page.message && page.message[0] == 'l') row(T("Autostart ausschalten"), T("Dann starten Spiele sofort wieder"), 1);
 		else if (page.message) row(T("3DS neu starten"), T("Danach ist alles aktiv"), 2);
 		else row(homeOn() ? T("Ausschalten") : T("Einschalten"), homeOn() ? T("Alles wie vorher") : T("Kann man jederzeit rückgängig machen"), homeOn());
 		break;
+#endif
 	case PAGE_THEMES:
 		for (int i = 0; i < THEME_COUNT; i++) row(T(themes[i].name), NULL, i);
+        for (int i=0;i<installedCount;i++) row(localThemes[i].name,localThemes[i].author,LOCAL_ROW+i);
+        if (installedCount) row(english?"Theme music":"Theme-Musik",themeMusic?(english?"On":"An"):(english?"Off":"Aus"),THEME_LOCAL);
 		row(T("Theme suchen ..."), T("Bild zu einem Spiel von SteamGridDB"), THEME_OWN);
 		break;
 	case PAGE_FOLDERPICK:
@@ -2907,7 +3162,7 @@ static void openPageArg(Page p, int arg)
 		awardShown = -1;
 		awardPic = false;
 	}
-	if (p == PAGE_THEMES) page.sel = cfg.theme < THEME_COUNT ? cfg.theme : 0;
+	if (p == PAGE_THEMES) page.sel = cfg.theme==THEME_LOCAL ? THEME_COUNT+themeIndex() : cfg.theme < THEME_COUNT ? cfg.theme : 0;
 	if (p == PAGE_YEAR) playKnown = playLoad(playIds, gameCount + 1, selfId, arg);
 	if (p == PAGE_PAIR) {
 		u8 r[2] = { 0 };
@@ -2956,7 +3211,16 @@ static void pageBack(void)
 	if (page.id == PAGE_LOGIN) pairStop = true;
 	if (setup && page.id == PAGE_ONLINE) { setupShow(2); return; }
 	if (setup) { if (setup > 1) setupShow(setup - 1); return; }
-	if (page.id == PAGE_THEMES || page.id == PAGE_KEYS || page.id == PAGE_CHANNELS || page.id == PAGE_LOGIN || page.id == PAGE_HOME) { openPage(PAGE_SETTINGS); return; }
+	if (page.id == PAGE_HOME) {
+		openPage(PAGE_SETTINGS);
+		for (int i = 0; i < page.n; ++i) if (page.rows[i].arg == 8) {
+			page.sel = i;
+			if (i >= ROWS_SHOWN) page.first = i - ROWS_SHOWN + 1;
+			break;
+		}
+		return;
+	}
+	if (page.id == PAGE_THEMES || page.id == PAGE_KEYS || page.id == PAGE_CHANNELS || page.id == PAGE_LOGIN) { openPage(PAGE_SETTINGS); return; }
 	if (page.id == PAGE_YEAR) { openPage(PAGE_QUICK); return; }
 	if (page.id == PAGE_UPDATE) { 
 		if (up.state == U_LOAD && up.want) { up.want = false; up.state = U_NEW; fillPage(); } // wartet noch auf das Netz
@@ -2968,7 +3232,11 @@ static void pageBack(void)
 	hoverTime = 0;
 }
 
+#ifdef MIVUU_HOME
+static void checkNow(void) { say("Update Mivuu with the full SD package"); }
+#else
 static void checkNow(void) { up.state = U_CHECK; up.want = true; fillPage(); }
+#endif
 
 static void pickMii(void)
 {
@@ -3114,8 +3382,10 @@ static void pageKey(char key)
 		}
 		if (arg == 3) { if (playKnown) openPageArg(PAGE_YEAR, thisYear); else say(job.state != IDLE && job.type == JOB_START ? T("Einen Moment noch ...") : T("Der 3DS gibt den Spielverlauf nicht her")); }
 		if (arg == 4) openPage(PAGE_SORT);
+#ifndef MIVUU_RESIDENT
 		if (arg == 5) { runNext = hbMenuPath(); leave = true; }
 		if (arg == 6) leave = true;
+#endif
 		break;
 	case PAGE_SORT:
 		if (key != 'A') break;
@@ -3130,6 +3400,16 @@ static void pageKey(char key)
 		if (key == 'X' && page.arg < thisYear) openPageArg(PAGE_YEAR, page.arg + 1);
 		if (key == 'A' && yearItem() >= 0) showTitle(yearItem());
 		break;
+#ifdef MIVUU_HOME
+	case PAGE_HOME:
+		if (key == 'A') {
+			bool saved = homeModeSet(arg);
+			fillPage();
+			say(saved ? (english ? "Saved. Restart to apply." : "Gespeichert. Bitte neu starten.") :
+			    (english ? "Could not save. Check SD files." : "Fehler. SD-Dateien prüfen."));
+		}
+		break;
+#else
 	case PAGE_HOME: {
 		if (key != 'A') break;
 		if (arg == 2) { APT_HardwareResetAsync(); break; }
@@ -3139,10 +3419,22 @@ static void pageKey(char key)
 		else if (why) say(why);
 		else { openPage(PAGE_HOME); page.message = "an"; fillPage(); }
 		break; }
+#endif
 	case PAGE_THEMES:
 		if (key != 'A') break;
 		if (arg == THEME_OWN) { openPicker(THEME_ITEM, ART_HERO); break; }
-		cfg.theme = arg;
+        if (arg==THEME_LOCAL) {
+            themeMusic=!themeMusic;
+            useThemeMusic(); saveSettings(); fillPage(); break;
+        }
+        newerTheme=0;
+        themeReady=false;
+        if (arg>=LOCAL_ROW && arg<LOCAL_ROW+installedCount) {
+            strcpy(themeDir,localThemes[arg-LOCAL_ROW].dir);
+            cfg.theme=THEME_LOCAL;
+            wantTheme=true;
+        } else cfg.theme=arg;
+        useThemeMusic();
 		saveSettings();
 		if (setup) setupShow(6); else say(T("Theme geändert"));
 		break;
@@ -3209,6 +3501,9 @@ static void keysDone(int what)
 
 static const char *pageTitle(void)
 {
+#ifdef MIVUU_HOME
+	if (page.id == PAGE_HOME) return english ? "HOME Menu" : "HOME-Menü";
+#endif
 	if (page.id == PAGE_AWARDS) return items[page.arg].name;
 	static const char *names[] = { [PAGE_NEWS] = "Mitteilungen", [PAGE_FRIENDS] = "Freunde", [PAGE_CHANNELS] = "Discord-Kanäle", [PAGE_LOGIN] = "Anmelden",
 		[PAGE_SETTINGS] = "Einstellungen", [PAGE_THEMES] = "Themes", [PAGE_FOLDERPICK] = "In welchen Ordner?", [PAGE_SYMBOL] = "Symbol wählen", [PAGE_KEYS] = "Verbinden",
@@ -3313,6 +3608,13 @@ static void drawPageTop(void)
 	case PAGE_QUICK: clockText(a, sizeof a, "%H:%M"); head = a; l[0] = T("Hallo"); l[1] = userName; break;
 	case PAGE_SORT: head = T("Sortieren"); l[0] = T("Widgets und Ordner bleiben, wo sie sind."); break;
 	case PAGE_SEARCH: head = searchTerm; l[0] = page.n == 1 ? T("1 Treffer") : page.n ? T("Mehrere Treffer") : T("Kein Treffer"); break;
+#ifdef MIVUU_HOME
+	case PAGE_HOME:
+		l[0] = english ? "Which menu should open at startup?" : "Welches Menü soll beim Start öffnen?";
+		l[1] = english ? "Your choice stays until you change it." : "Die Auswahl bleibt gespeichert.";
+		l[2] = english ? "Restart your 3DS to apply." : "Starte den 3DS danach neu.";
+		break;
+#else
 	case PAGE_HOME:
 		if (page.message && page.message[0] == 'l') { head = T("Luma updaten"); l[0] = T("Der Autostart braucht Luma3DS 13.5,"); l[1] = T("sonst starten keine Spiele."); break; }
 		if (page.message) { head = T("Eingeschaltet!"); l[0] = T("Aktiv ab dem nächsten Neustart."); break; }
@@ -3321,6 +3623,7 @@ static void drawPageTop(void)
 		l[2] = T("Vorher im Spiel speichern!");
 		if (homeCode()) { static char code[48]; snprintf(code, sizeof code, T("Letzter HOME-Code: %s"), homeCode()); l[0] = code; }
 		break;
+#endif
 	case PAGE_UPDATE: {
 		static const char *why[] = { [UP_BROKEN] = "Die Datei kam beschädigt an", [UP_CARD] = "Speichern klappt nicht, SD-Karte voll?", [UP_MEMORY] = "Nicht genug Speicher, 3DS neu starten" };
 		static char big[60], small[60];
@@ -3558,7 +3861,13 @@ static void activate(void)
 	if (i < 0) return;
 	audioStopHover();
 	if (items[i].kind == ITEM_PICTURE) openPicker(i, ART_COVER);
-	else if (items[i].kind == ITEM_TITLE) { launchItem = i; launchTime = 0; saveLast(i); }
+	else if (items[i].kind == ITEM_TITLE) {
+#ifdef MIVUU_RESIDENT
+        residentSelect(i);
+#else
+        launchItem = i; launchTime = 0; saveLast(i);
+#endif
+    }
 	else if (items[i].kind == ITEM_FOLDER) openFolder(i);
 	else if (items[i].kind == ITEM_CARD) say(T("Steck erst eine Spielkarte ein"));
 	else if (items[i].applet == APPID_NONE) openCards();
@@ -3576,6 +3885,11 @@ static void runMenu(void)
 	mode = MODE_GRID;
 	audioTick(true);
 	switch (act) {
+	case ACT_SWITCH:
+#ifdef MIVUU_RESIDENT
+		finishSwitch(arg != 0);
+#endif
+		break;
 	case ACT_COVER: case ACT_HERO: case ACT_LOGO:
 		openPicker(focus, (ArtKind)act); // gleiche Reihenfolge wie ArtKind
 		break;
@@ -3816,16 +4130,42 @@ static void gridTouch(u32 down, u32 held, u32 up)
 static void menuInput(u32 rep, u32 down, u32 up)
 {
 	static touchPosition t;
+#ifdef MIVUU_RESIDENT
+	if (session.prompt && (down & (KEY_B | KEY_X))) { dismissMenu(); return; }
+	// A held direction or a tap during the entrance animation must not confirm a close.
+	if (session.prompt) {
+		static int pressed = -1;
+		if (menu.open < 1) { pressed = -1; return; }
+		if (hidKeysHeld() & KEY_TOUCH) {
+			hidTouchRead(&t);
+			if (down & KEY_TOUCH) pressed = switchHit(t);
+			if (pressed != switchHit(t)) pressed = -1;
+			return;
+		}
+		if (up & KEY_TOUCH) {
+			int hit = pressed;
+			pressed = -1;
+			if (hit < 0) { dismissMenu(); return; }
+			menu.sel = hit;
+			runMenu();
+			return;
+		}
+		int target = down & KEY_LEFT ? 0 : down & KEY_RIGHT ? 1 : menu.sel;
+		if (target != menu.sel) { menu.sel = target; audioTick(false); return; }
+		if (down & KEY_A) runMenu();
+		return;
+	}
+#endif
 	if (hidKeysHeld() & KEY_TOUCH) hidTouchRead(&t);
 	if (rep & KEY_UP) { menu.sel = (menu.sel + menu.n - 1) % menu.n; audioTick(false); }
 	if (rep & KEY_DOWN) { menu.sel = (menu.sel + 1) % menu.n; audioTick(false); }
 	if (up & KEY_TOUCH) {
 		int i = floorf((t.py - menuTop()) / menuStep());
-		if (i >= 0 && i < menu.n && t.px > 42 && t.px < 278) { menu.sel = i; runMenu(); } else mode = MODE_GRID;
+		if (i >= 0 && i < menu.n && t.px > 42 && t.px < 278) { menu.sel = i; runMenu(); } else dismissMenu();
 		return;
 	}
 	if (down & KEY_A) runMenu();
-	else if (down & (KEY_B | KEY_X)) mode = MODE_GRID;
+	else if (down & (KEY_B | KEY_X)) dismissMenu();
 }
 
 static void toggleAnimated(bool on)
@@ -3872,6 +4212,14 @@ static void pickInput(u32 rep, u32 down, u32 up)
 
 static void input(void)
 {
+#ifdef MIVUU_RESIDENT
+    if (residentHomePressed()) {
+        if (session.prompt) dismissMenu();
+        if (residentCurrent(&session.paused) && session.paused.id)
+            resumePaused();
+        return;
+    }
+#endif
 	hidScanInput();
 	u32 down = hidKeysDown(), rep = hidKeysDownRepeat(), held = hidKeysHeld(), up = hidKeysUp();
 	switch (mode) {
@@ -3890,6 +4238,8 @@ static void input(void)
 	}
 }
 
+#include "title_refresh.inc"
+
 static void background(unsigned tick) // laeuft alle 300 ms neben der Oberflaeche
 {
 	cardSlot = cardInserted();
@@ -3904,7 +4254,9 @@ static void background(unsigned tick) // laeuft alle 300 ms neben der Oberflaech
 		if (R_SUCCEEDED(PTMU_GetTotalStepCount(&n))) steps = n;
 	}
 	if (!startNoted && (frame >= 60 || launchItem >= 0)) { homeStarted(); trackStart(); startNoted = true; homeOn(); trackState(); } // beide merken sich die Antwort fuer die Einstellungen
+	LightLock_Lock(&folderLock);
 	makeFolders();
+	LightLock_Unlock(&folderLock);
 }
 
 static bool makeTex(C3D_Tex *t, int w, int h, GPU_TEXCOLOR f)
@@ -3949,14 +4301,51 @@ int main(int argc, char **argv)
 {
 	self = argc ? argv[0] : NULL;
 	const u64 began = osGetTime();
+#ifdef MIVUU_RESIDENT
+	if (!aptIsActive()) { residentBoot("APT inactive",-1); return 1; }
+	residentBoot("main",0);
+#endif
 	osSetSpeedupEnable(true); // New 3DS: volle Taktrate
+#ifdef MIVUU_RESIDENT
+	residentBoot("starting VRAM display",0);
+	gfxInit(GSP_BGR8_OES,GSP_BGR8_OES,true);
+#else
 	gfxInitDefault();
+#endif
+#ifndef MIVUU_HOME
 	if (updateApply(UPDATE_DIR, ROOT) && self && !strcmp(self, ROOT "/Mivuu.3dsx")) { gfxExit(); hbStart(self); return 0; } // ein abgebrochenes Update zu Ende bringen, der laufende Code ist noch der alte
 	if (homeStuck(self)) { gfxExit(); return 0; } // weiter ins normale HOME-Menue
-	romfsInit();
+#endif
+#ifdef MIVUU_RESIDENT
+    residentBoot("graphics ready",0);
+    residentStartBackgroundServices();
+    Handle assets;
+    Result rc = FSUSER_OpenFileDirectly(&assets, ARCHIVE_SDMC, fsMakePath(PATH_EMPTY,""),
+        fsMakePath(PATH_ASCII,"/3ds/Mivuu/home.romfs"),FS_OPEN_READ,0);
+    residentBoot("open assets",rc);
+    if (R_FAILED(rc)) return 1;
+    rc = romfsMountFromFile(assets,0,"romfs");
+    residentBoot("mount assets",rc);
+    if (R_FAILED(rc)) return 1;
+    residentCurrent(&session.paused);
+#else
+    romfsInit();
+#endif
+#ifdef MIVUU_RESIDENT
+	residentBoot("amInit()",amInit());
+#else
 	amInit();
+#endif
+#ifdef MIVUU_RESIDENT
+	residentBoot("cfguInit()",cfguInit());
+#else
 	cfguInit();
+#endif
+#ifdef MIVUU_RESIDENT
+	residentBoot("ptmuInit()",ptmuInit());
+#else
 	ptmuInit();
+#endif
 	C3D_Init(C3D_DEFAULT_CMDBUF_SIZE);
 	C2D_Init(C2D_DEFAULT_MAX_OBJECTS);
 	C2D_Prepare();
@@ -3968,16 +4357,32 @@ int main(int argc, char **argv)
 	CFGU_GetSystemLanguage(&system);
 	english = cfg.lang < 0 ? system != CFG_LANGUAGE_DE : cfg.lang;
 	homeStep(1);
+#ifdef MIVUU_RESIDENT
+	if (!top || !topRight || !bottom) { residentBoot("missing render target",-1); return 1; }
+	residentBoot("VRAM free after stereo targets",vramSpaceFree());
+#endif
+
 	{ C2D_SpriteSheet first[4] = { 0 }; if (!lookLoad(first, cfg.dark)) svcBreak(USERBREAK_PANIC); lookUse(first, cfg.dark); }
 	if (!(extra = C2D_SpriteSheetLoad("romfs:/extra.t3x"))) svcBreak(USERBREAK_PANIC);
 	C3D_TexSetFilter(C2D_SpriteSheetGetImage(extra, 0).tex, GPU_LINEAR, GPU_LINEAR); // hier wird viel gedreht und vergroessert
 	textBuf = C2D_TextBufNew(4096);
 	measureBuf = C2D_TextBufNew(512);
 	if (!textBuf || !measureBuf) svcBreak(USERBREAK_PANIC);
+#ifndef MIVUU_RESIDENT
 	blankScreen(false); // gleich der Hintergrund statt Schwarz
+#endif
+
 	fonts[SMALL] = C2D_FontLoad("romfs:/small.bcfnt"); // fehlt eine, nimmt text() die Systemschrift
 	fonts[NORMAL] = C2D_FontLoad("romfs:/normal.bcfnt");
 	fonts[TITLE] = C2D_FontLoad("romfs:/title.bcfnt");
+#ifdef MIVUU_RESIDENT
+	// Prime both buffers so the first swap and the first full grid are visible.
+	blankScreen(true);
+	blankScreen(true);
+	residentShowDisplays();
+	residentBoot("loading screen",0);
+	residentCheckFramebuffers();
+#endif
 	hidSetRepeatParameters(18, 7);
 
 	static const char *dirs[] = { "sdmc:/3ds", ROOT, ROOT "/games", ROOT "/system", ROOT "/widgets", ROOT "/folders", ROOT "/miis", ROOT "/notes", ROOT "/music" };
@@ -3989,6 +4394,10 @@ int main(int argc, char **argv)
 	homeStep(2);
 	titlesLoad(ROOT "/spiele.bin", loadingScreen);
 	homeStep(3);
+#ifdef MIVUU_RESIDENT
+	residentBoot("titles loaded",0);
+#endif
+
 	if (cardInserted()) { Item it; if ((cardRead = cardLoad(&it))) items[CARD_ITEM] = it; else free(it.icon); }
 	loadLast();
 	notesLoad(ROOT "/notes/notes.txt");
@@ -3997,8 +4406,10 @@ int main(int argc, char **argv)
 	loadLayout();
 	defaultNames();
 	netLog = ROOT "/netlog.txt";
+#ifndef MIVUU_HOME
 	homeRefresh(self);
 	if (homeCode()) netNote("HOME-Plugin: %s", homeCode());
+#endif
 	APT_GetProgramID(&selfId);
 	time_t now = time(NULL);
 	thisYear = localtime(&now)->tm_year + 1900;
@@ -4008,7 +4419,7 @@ int main(int argc, char **argv)
 	}
 	loadKey();
 	dcLoad(DISCORD_FILE, CHANNEL_FILE);
-	wantTheme = cfg.theme == THEME_OWN;
+	wantTheme = cfg.theme == THEME_OWN || cfg.theme==THEME_LOCAL;
 	for (int i = 0; i < cellCount; i++) if (resumeItem < 0 ? cells[i].kind == CELL_TITLE : cells[i].kind == CELL_RESUME) { sel = lastCell = i; break; }
 
 	while (slotCount < SLOTS && makeTex(&slots[slotCount].big, TILE, TILE, GPU_RGBA8) && makeTex(&slots[slotCount].small, TILE_SMALL, TILE_SMALL, GPU_RGBA8)) slotCount++;
@@ -4019,6 +4430,7 @@ int main(int argc, char **argv)
 	}
 	for (int i = 0; i < THUMBS; i++) { ok &= makeTex(&pick.thumb[i].tex, TILE, TILE, GPU_RGBA8); pick.thumb[i].index = -1; }
 	ok &= makeTex(&juxt.tex, TILE, TILE, GPU_RGBA8) && makeTex(&miiTex, TILE, TILE, GPU_RGBA8) && makeTex(&themeTex, HERO_TW, HERO_TH, GPU_RGB565);
+    if (installedCount) ok &= makeTex(&themeBottom,HERO_TW,HERO_TH,GPU_RGB565);
 	for (int i = 0; i < FACES; i++) { ok &= makeTex(&faces[i].tex, TILE, TILE, GPU_RGBA8); faces[i].friend = -1; }
 	for (int k = 0; k < ART_KINDS; k++) {
 		static const GPU_TEXCOLOR format[ART_KINDS] = { GPU_RGBA5551, GPU_RGB565, GPU_RGBA4 };
@@ -4036,9 +4448,15 @@ int main(int argc, char **argv)
 	srand(svcGetSystemTick());
 
 	homeStep(4);
+#ifdef MIVUU_RESIDENT
+	residentBoot("linear bytes after textures",linearSpaceFree());
+#endif
+
 	audioSetup(firstStart);
+    useThemeMusic();
 	audioPause(cfg.quiet);
-	if (!audioInit()) say(T("Kein Ton: DSP-Firmware fehlt (siehe README)"));
+	const bool audioStarted = audioInit();
+	if (!audioStarted) say(T("Kein Ton: DSP-Firmware fehlt (siehe README)"));
 	s32 prio = 0x30;
 	svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
 	LightEvent_Init(&jobWake, RESET_ONESHOT);
@@ -4058,14 +4476,34 @@ int main(int argc, char **argv)
 
 	dirKnown = calloc(CARD_ITEM + 1, 1);
 	cardSlot = cardIn;
+	nextTitleScan = osGetTime() + 3000;
 	diskStart(background);
+#ifdef MIVUU_RESIDENT
+	residentBoot("workers ready",0);
+#endif
+
 	homeStep(5);
 	netNote("Start: %llu ms", osGetTime() - began);
 	if (firstStart) setupShow(1);
 	else if (cloudThere() && !cfg.online) openPage(PAGE_ONLINE); // nach dem Update einmal zeigen, vorher wird nichts gesendet
+#ifndef MIVUU_HOME
 	else if (homeOutdated(self)) say(T("Update kommt beim nächsten Spielstart"));
+#endif
 	else if (!toastTime) tellServer();
+#ifdef MIVUU_RESIDENT
+	residentStartMonitor(audioStarted);
+	residentBoot("entering UI loop",0);
+#endif
 	while (aptMainLoop()) {
+#ifdef MIVUU_RESIDENT
+		residentMark("input",frame);
+		if (frame == 0) residentBoot("first UI iteration",0);
+		if (frame == 60 || frame == 300) {
+			residentBoot("UI frame",frame);
+			if (audioStarted) residentBoot("DSP frames",ndspGetFrameCount());
+			residentBoot("linear bytes available",linearSpaceFree());
+		}
+#endif
 		if (up.state == U_DONE && osGetTime() >= up.next) break;
 		if (up.tell && !toastTime && !setup && mode == MODE_GRID && launchItem < 0) {
 			char msg[100];
@@ -4074,43 +4512,89 @@ int main(int argc, char **argv)
 			toastTime = 420;
 			up.tell = false;
 		}
+#ifdef MIVUU_RESIDENT
+		if (residentRedrawing() || powerInput() || advanceMotion()) { /* Wait for a visible frame before accepting input. */ }
+		else
+#endif
 		if (launchItem < 0) {
 			input();
 			if (leave) break;
 		} else if (++launchTime > LAUNCH_FRAMES) {
+#ifndef MIVUU_RESIDENT
 			if (!homeMenuUp()) { // sonst startet Luma statt des Spiels wieder Mivuu
 				launchItem = -1;
+#ifdef MIVUU_HOME
+				say(english ? "Start from Nintendo HOME first." : "Zuerst Nintendo HOME starten.");
+#else
 				openPage(PAGE_HOME);
 				page.message = "luma";
 				fillPage();
+#endif
 				continue;
 			}
+#endif
 			if (launchItem == CARD_ITEM && !cardInserted()) { launchItem = -1; say(T("Die Spielkarte fehlt")); continue; }
 			for (int i = 0; i < 100 && net.state == BUSY && net.type == NET_NOW; i++) svcSleepThread(10000000); // hoechstens eine Sekunde
 			for (int i = 0; i < 500 && !startNoted; i++) svcSleepThread(10000000); // das Erfolge-Modul startet gerade noch
 			trackStart();
+#ifdef MIVUU_RESIDENT
+            finishLaunch();
+            continue;
+#else
+#ifndef MIVUU_HOME
 			if (items[launchItem].id) homeWatch(items[launchItem].id); // DS-Karten: dort gibt es kein Plugin
+#endif
 			aptSetChainloader(items[launchItem].id, items[launchItem].media);
 			break;
+#endif
 		}
 		scroll += (scrollTarget - scroll) * 0.22f;
+#ifdef MIVUU_RESIDENT
+		residentMark("audio",frame);
+#endif
 		audioUpdate();
 		musicTick();
 		if (sleepDark()) { frame++; continue; }
 
 		const float depth = osGet3DSliderState();
 		if ((depth > 0) != gfxIs3D()) gfxSet3D(depth > 0);
+#ifdef MIVUU_RESIDENT
+		residentMark("GPU wait",frame);
+#endif
 		C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+
+#ifdef MIVUU_RESIDENT
+		residentFrameReady();
+		if (frame == 2 || frame == 60) {
+			residentMark("sample display",frame);
+			residentCheckFramebuffers();
+		}
+		residentMark("finish jobs",frame);
+#endif
 		finishJob();
 		finishNet();
+#ifdef MIVUU_RESIDENT
+		residentMark("schedule jobs",frame);
+#endif
 		nextJob();
 		nextNet();
+#ifdef MIVUU_RESIDENT
+		residentMark("playback",frame);
+#endif
 		playTick();
 		awardTick();
 		penUpload();
+#ifdef MIVUU_RESIDENT
+		residentMark("draw",frame);
+#endif
 		C2D_TextBufClear(textBuf);
 		// Beim Start aus dem Hintergrund heraus aufblenden, vor einem Spiel ins Dunkle: Danach ist der Bildschirm kurz schwarz.
-		const float open = 1 - ease(frame / 26.0f), shut = launchItem < 0 ? 0 : ease((launchTime - 36) / 15.0f);
+#ifdef MIVUU_RESIDENT
+		const float open = 0;
+#else
+		const float open = 1 - ease(frame / 26.0f);
+#endif
+		const float shut = launchItem < 0 ? 0 : ease((launchTime - 36) / 15.0f);
 		const u32 fade = shut > 0 ? C2D_Color32(0, 0, 0, (u8)(255 * shut)) : lookDark ? C2D_Color32(32, 32, 42, (u8)(255 * open)) : C2D_Color32(243, 243, 248, (u8)(255 * open));
 		for (int i = 0; i < (depth > 0 ? 2 : 1); i++) {
 			C3D_RenderTarget *to = i ? topRight : top;
@@ -4118,6 +4602,11 @@ int main(int argc, char **argv)
 			C2D_TargetClear(to, 0);
 			C2D_SceneBegin(to);
 			drawTop(!i);
+#ifdef MIVUU_RESIDENT
+            drawMotion(i?2:0);
+            drawPower(true);
+#endif
+
 			layer(0);
 			if (fade >> 24) C2D_DrawRectSolid(0, 0, 0, 400, 240, fade); // unsichtbar kostet es die GPU genauso viel
 		}
@@ -4125,13 +4614,34 @@ int main(int argc, char **argv)
 		C2D_TargetClear(bottom, 0);
 		C2D_SceneBegin(bottom);
 		drawBottom();
+#ifdef MIVUU_RESIDENT
+        drawMotion(1);
+        drawPower(false);
+#endif
 		if (fade >> 24) C2D_DrawRectSolid(0, 0, 0, 320, 240, fade);
+#ifdef MIVUU_RESIDENT
+		residentMark("submit",frame);
+#endif
 		C3D_FrameEnd(0);
+#ifdef MIVUU_RESIDENT
+		residentFrameSubmitted();
+		residentMark("post submit",frame);
+		if (!frame) {
+			residentBoot("first UI frame submitted",0);
+			if (audioStarted && !cfg.quiet) audioTick(true);
+		}
+#endif
 		if (net.state == BUSY && !ownCore && netHeavy) svcSleepThread(20000000LL); // Old 3DS: beim Verschluesseln dem Netzwerk Rechenzeit lassen
 		frame++;
+#ifdef MIVUU_RESIDENT
+		residentMark("APT",frame);
+#endif
 		hoverTime++;
 	}
 
+#ifdef MIVUU_RESIDENT
+	residentStopMonitor();
+#endif
 	quitting = netAbort = pairStop = true;
 	diskExit();
 	LightEvent_Signal(&jobWake);
@@ -4155,12 +4665,16 @@ int main(int argc, char **argv)
 	amExit();
 	romfsExit();
 	gfxExit();
+#ifndef MIVUU_HOME
 	if (updateApply(UPDATE_DIR, ROOT)) { // erst jetzt ist die eigene Datei zu
 		homeNew();
 		if (up.state == U_DONE && homeOn()) { APT_HardwareResetAsync(); for (int i = 0; i < 100 && aptMainLoop(); i++) svcSleepThread(100000000LL); } // beim Autostart kommt Mivuu nur ueber den Neustart sauber wieder
 		else if (up.state == U_DONE) runNext = ROOT "/Mivuu.3dsx";
 	}
 	homeLeave(self);
+#endif
+#ifndef MIVUU_RESIDENT
 	if (runNext) hbStart(runNext);
+#endif
 	return 0;
 }

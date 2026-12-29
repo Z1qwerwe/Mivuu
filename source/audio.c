@@ -1,4 +1,7 @@
 #include "audio.h"
+#ifdef MIVUU_RESIDENT
+#include "boot.h"
+#endif
 #include "songs.h"
 #include <3ds.h>
 #include <stdio.h>
@@ -60,13 +63,24 @@ static void dspFrame(void *arg) // zwischen zwei Bloecken des Soundchips: so sta
 	ndspChnSetPaused(CH_OWN, paused);
 }
 
-static bool songLoad(int song)
+static char themePath[128];
+static unsigned themeSerial;
+void audioTheme(const char *dir)
+{
+    if (ready) audioLock(true);
+    if (*dir) snprintf(themePath,sizeof themePath,"sdmc:/3ds/Mivuu/themes/%.63s/music.dsp",dir);
+    else themePath[0]=0;
+    __atomic_add_fetch(&themeSerial,1,__ATOMIC_RELEASE);
+    if (ready) { audioLock(false); LightEvent_Signal(&wake); }
+}
+
+static bool songLoad(const char *path)
 {
 	u32 head[2];
-	FILE *f = fopen(songs[song].file, "rb");
+	FILE *f = fopen(path, "rb");
 	if (!f) return false;
 	setvbuf(f, NULL, _IONBF, 0);
-	bool ok = fread(head, sizeof head, 1, f) == 1 && head[0] >= 8000 && head[0] <= 48000 && head[1] < 8000000;
+	bool ok = fread(head, sizeof head, 1, f) == 1 && head[0] >= 8000 && head[0] <= 48000 && head[1] > 0 && head[1] < 8000000;
 	const u32 bytes = ok ? (head[1] + 13) / 14 * 8 : 0;
 	u16 coef[2][16];
 	audioLock(true);
@@ -125,8 +139,21 @@ static void musicThread(void *arg)
 {
 	while (!quit) {
 		const int song = inSetup;
-		failed = !songLoad(song);
-		while (!quit && inSetup == song) LightEvent_Wait(&wake);
+        char local[sizeof themePath];
+        audioLock(true);
+        unsigned serial=__atomic_load_n(&themeSerial,__ATOMIC_ACQUIRE);
+        strcpy(local,themePath);
+        audioLock(false);
+        failed=true;
+        if (!song && local[0]) {
+            failed=!songLoad(local);
+            if (failed) songFree();
+        }
+        if (failed && !quit) failed = !songLoad(songs[song].file);
+#ifdef MIVUU_RESIDENT
+		if (!quit) residentBoot(failed ? "music load failed" : "music queued",songValues);
+#endif
+		while (!quit && inSetup == song && serial==__atomic_load_n(&themeSerial,__ATOMIC_ACQUIRE)) LightEvent_Wait(&wake);
 		songFree();
 	}
 }
@@ -306,7 +333,11 @@ int audioWave(float *out, int n) // was gerade zu hoeren ist, liefert die Rate o
 bool audioInit(void)
 {
 	LightLock_Init(&linear);
-	if (R_FAILED(ndspInit())) return false;
+	Result dsp = ndspInit();
+#ifdef MIVUU_RESIDENT
+	residentBoot("ndspInit",dsp);
+#endif
+	if (R_FAILED(dsp)) return false;
 	ready = true;
 	ndspSetOutputMode(NDSP_OUTPUT_STEREO);
 	LightEvent_Init(&wake, RESET_ONESHOT);
@@ -326,6 +357,9 @@ bool audioInit(void)
 	s32 prio = 0x30;
 	svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
 	thread = threadCreate(musicThread, NULL, 16 * 1024, prio + 1, -2, false);
+#ifdef MIVUU_RESIDENT
+	residentBoot("music worker",thread ? 0 : -1);
+#endif
 	return true;
 }
 

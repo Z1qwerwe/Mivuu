@@ -49,7 +49,7 @@ void netNote(const char *fmt, ...)
 	diskLog(netLog, line);
 }
 
-int mbedtls_hardware_poll(void *data, unsigned char *out, size_t len, size_t *olen)
+__attribute__((weak)) int mbedtls_hardware_poll(void *data, unsigned char *out, size_t len, size_t *olen)
 {
 	*olen = 0;
 	if (R_FAILED(sslcGenerateRandomData(out, len)) && R_FAILED(PS_GenerateRandomBytes(out, len))) return MBEDTLS_ERR_ENTROPY_SOURCE_FAILED;

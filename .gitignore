@@ -6,3 +6,6 @@ build/
 # never commit personal keys or sign-ins
 steamgriddb-key.txt
 discord*.txt
+
+build-resident/
+build-home/

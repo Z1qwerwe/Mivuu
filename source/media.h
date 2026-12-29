@@ -56,3 +56,5 @@ AnimError animConvert(const char *src, const char *base, int kind, bool wide, vo
 
 bool pcmFromBanner(const uint8_t *banner, size_t size, Pcm *out);
 bool pcmFromFile(const char *base, Pcm *out);                 // base.wav / base.mp3
+
+uint32_t *logoFromBanner(const uint8_t *banner, size_t size);
