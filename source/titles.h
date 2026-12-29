@@ -11,6 +11,8 @@ typedef struct {
 	char name[128], publisher[96], dir[48];
 	u16 *icon;        // linear RGB565, iconSize x iconSize
 	int iconSize;
+	u32 checkedEpoch;
+	u64 checkAfter;
 	int symbol;       // Ordner: gewaehltes Symbol, 0 = Vorschau der Spiele
 	bool wide;        // Bild-Widget ueber zwei Spalten
 } Item;
@@ -37,3 +39,5 @@ typedef struct {
 } TitleScan;
 bool titlesScan(TitleScan *scan);
 void titlesFinishScan(TitleScan *scan, bool applied);
+
+bool titleReadInstalled(const Item *current, Item *fresh);

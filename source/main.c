@@ -246,6 +246,9 @@ static struct {
 	volatile int state;
 	JobType type;
 	TitleScan scan;
+	u32 checkEpoch;
+	bool metadataChanged;
+	Item installed;
 	int item;
 	void *pixels;              // Kachel oder Hintergrund
 	uint32_t *logo;
@@ -320,6 +323,7 @@ static volatile bool cardSlot;     // dasselbe, im Hintergrund abgefragt
 static LightLock folderLock = 1;
 static bool foldersDone;
 static u64 nextTitleScan;
+static u32 titleEpoch = 1;
 static volatile bool foldersWanted; // erst wenn alles Sichtbare geladen ist
 static volatile bool startNoted;
 static void makeFolders(void) // im Hintergrund, ein Ordner nach dem anderen: Anlegen dauert auf manchen Karten sehr lange
@@ -392,6 +396,12 @@ static void loadScene(const Item *it, const char *dir)
 	}
 	snprintf(base, sizeof base, "%s/logo", dir);
 	if (!empty || job.preview) job.logo = logoFromImage(job.preview && job.previewKind == ART_LOGO ? prev : (ImageSrc){ base });
+	if (!job.logo && it->kind == ITEM_TITLE && (it->id >> 32) == 0x00040000) {
+		u32 size;
+		u8 *banner = exefsRead(it, "banner", 2 * 1024 * 1024, &size);
+		if (banner) job.logo = logoFromBanner(banner, size);
+		free(banner);
+	}
 }
 
 // Hell oder Dunkel: laedt im Hintergrund, getauscht wird zwischen zwei Bildern.
@@ -440,6 +450,17 @@ static void worker(void *arg)
 			if (f) {
 				if (fgets(job.name, sizeof job.name, f)) job.name[strcspn(job.name, "\r\n")] = 0;
 				fclose(f);
+			}
+			if (job.checkEpoch && titleReadInstalled(it, &job.installed)) {
+				const Item *fresh = &job.installed;
+				job.metadataChanged = !it->icon || it->iconSize != fresh->iconSize ||
+					memcmp(it->icon, fresh->icon, fresh->iconSize * fresh->iconSize * 2) ||
+					strcmp(it->publisher, fresh->publisher) || (!job.name[0] && strcmp(it->name, fresh->name));
+				if (job.metadataChanged) {
+					// The boot cache stores raw metadata. Rebuild it next boot.
+					remove(ROOT "/spiele.bin");
+				}
+				it = fresh;
 			}
 			snprintf(base, sizeof base, "%s/cover", dir);
 			if (!empty) job.pixels = tileFromImage((ImageSrc){ base }, it->wide);
@@ -1650,6 +1671,22 @@ static void finishJob(void) // laeuft nach C3D_FrameBegin, die GPU ist dann fert
 			if (!slots[i].loaded) { s = &slots[i]; break; }
 			if (slots[i].used < s->used) s = &slots[i];
 		}
+		if (job.checkEpoch) {
+			Item *item = &items[job.item];
+			bool valid = job.installed.icon != NULL;
+			bool reloadScene = job.metadataChanged || item->checkedEpoch != job.checkEpoch;
+			if (valid) {
+				free(item->icon);
+				*item = job.installed;
+				job.installed.icon = NULL;
+			}
+			if (valid && reloadScene) {
+				for (int i = 0; i < 2; i++) if (scenes[i].item == job.item) scenes[i].item = -1;
+				if (job.item == focusItem()) sceneAsked = false;
+			}
+			item->checkedEpoch = job.checkEpoch;
+			item->checkAfter = osGetTime() + (valid ? 60000 : 3000);
+		}
 		if (job.name[0]) strcpy(items[job.item].name, job.name);
 		if (!s->loaded || s->item != job.item) s->born = frame;
 		s->item = job.item;
@@ -1728,8 +1765,15 @@ static bool musicJob(void), notesJob(void), penSaveJob(void);
 static int yearItem(void);
 static bool wantTile(int i)
 {
-	if (i < 0 || items[i].kind == ITEM_CARD || findSlot(i)) return false;
-	startJob(JOB_TILE, i, NULL, 0);
+	if (i < 0 || items[i].kind == ITEM_CARD) return false;
+	// Validate visible titles first, including folder previews. Same-ID CIA
+	// replacements can leave AM's entire title list unchanged.
+	bool check = i < gameCount && (items[i].checkedEpoch != titleEpoch || osGetTime() >= items[i].checkAfter);
+	if (findSlot(i) && !check) return false;
+	prepJob(JOB_TILE);
+	job.item = i;
+	job.checkEpoch = check ? titleEpoch : 0;
+	fireJob();
 	return true;
 }
 
@@ -2712,6 +2756,7 @@ static void launchApplet(NS_APPID id)
     C3D_FrameSync();
     Result rc=residentLaunchApplet(id,NULL,0,0);
     nextTitleScan = 0;
+    titleEpoch++;
     hidScanInput();
     if (R_FAILED(rc)) {
         char msg[56];

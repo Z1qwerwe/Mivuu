@@ -83,6 +83,19 @@ static bool loadLegacy(Item *it, int lang)
 
 static u8 lang = CFG_LANGUAGE_EN;
 
+// Read the installed contents even if AM reports the same ID and version.
+// Never replace a working tile with a partial read during installation.
+bool titleReadInstalled(const Item *current, Item *fresh)
+{
+	*fresh = (Item){ .id = current->id, .media = current->media };
+	u32 category = current->id >> 32;
+	bool legacy = category == 0x00048004 || category == 0x00048005;
+	if (!(legacy ? loadLegacy(fresh, lang) : readSmdh(fresh, lang, NULL)) || !fresh->icon) return false;
+	if (!fresh->name[0]) snprintf(fresh->name, sizeof fresh->name, "%016llX", fresh->id);
+	strcpy(fresh->dir, current->dir);
+	return true;
+}
+
 void cardEmpty(Item *it)
 {
 	memset(it, 0, sizeof *it);

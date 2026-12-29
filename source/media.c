@@ -341,6 +341,19 @@ uint16_t *backdropFromTile(const uint32_t *tile)
 	return out;
 }
 
+static uint32_t *fitLogo(const uint8_t *img, int w, int h)
+{
+	uint32_t *out = calloc(1, LOGO_BYTES);
+	if (out) {
+		float k = lo(232.0f / w, 112.0f / h);
+		int dw = hi(1, w * k), dh = hi(1, h * k);
+		render(img, w, h, out, LOGO_W, dw, dh, true);
+		out[LOGO_W * LOGO_H] = dw;
+		out[LOGO_W * LOGO_H + 1] = dh;
+	}
+	return out;
+}
+
 uint32_t *logoFromImage(ImageSrc src)
 {
 	int w, h;
@@ -350,14 +363,7 @@ uint32_t *logoFromImage(ImageSrc src)
 	if (out) return out;
 	uint8_t *img = loadImage(src, &w, &h);
 	if (!img) return NULL;
-	out = calloc(1, LOGO_BYTES);
-	if (out) {
-		float k = lo(232.0f / w, 112.0f / h);
-		int dw = hi(1, w * k), dh = hi(1, h * k);
-		render(img, w, h, out, LOGO_W, dw, dh, true);
-		out[LOGO_W * LOGO_H] = dw;
-		out[LOGO_W * LOGO_H + 1] = dh;
-	}
+	out = fitLogo(img, w, h);
 	stbi_image_free(img);
 	if (out && !src.data) cacheWrite(src.base, key, out, LOGO_BYTES);
 	return out;
@@ -610,3 +616,5 @@ uint16_t *paperPixels(ImageSrc src, int w, int h) // zurueck in eine zeilenweise
 	stbi_image_free(img);
 	return out;
 }
+
+#include "banner_logo.inc"
